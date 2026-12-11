@@ -57,16 +57,18 @@ export function ScanModal({
   const [codeInput, setCodeInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<ScanResult | null>(null);
+  const [matchedItem, setMatchedItem] = useState<Item | null>(null);
   const [previewImg, setPreviewImg] = useState('');
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
 
-  // Quick-save form fields (Shelf & Supplier stay remembered between scans)
+  // Editable fields for BOTH new and existing scanned parts
   const [refCode, setRefCode] = useState('');
   const [productName, setProductName] = useState('');
   const [supplier, setSupplier] = useState('MB Motors S.A');
   const [shelf, setShelf] = useState('MB-1');
-  const [qty, setQty] = useState('1');
+  const [qtyInput, setQtyInput] = useState('1');
+  const [qtyMode, setQtyMode] = useState<'add' | 'set'>('add');
   const [notes, setNotes] = useState('');
 
   const inputRef = useRef<HTMLInputElement>(null);
@@ -74,6 +76,7 @@ export function ScanModal({
   useEffect(() => {
     if (!open) {
       setResult(null);
+      setMatchedItem(null);
       setPreviewImg('');
       setError('');
       setMessage('');
@@ -87,11 +90,25 @@ export function ScanModal({
 
   function applyScanResult(res: ScanResult) {
     setResult(res);
-    setRefCode(res.reference || '');
-    setProductName(res.product_name || '');
-    if (res.supplier) setSupplier(res.supplier);
-    setQty(String(res.quantity || 1));
-    setNotes(res.notes || '');
+    const existing = res.exactMatches?.[0] || null;
+    setMatchedItem(existing);
+
+    if (existing) {
+      setRefCode(existing.sku || res.reference || '');
+      setProductName(existing.name || '');
+      setSupplier(existing.supplier || res.supplier || 'MB Motors S.A');
+      setShelf(existing.shelf || shelf || 'MB-1');
+      setQtyInput(String(res.quantity || 1));
+      setQtyMode('add');
+      setNotes(existing.notes || '');
+    } else {
+      setRefCode(res.reference || '');
+      setProductName(res.product_name || '');
+      if (res.supplier) setSupplier(res.supplier);
+      setQtyInput(String(res.quantity || 1));
+      setQtyMode('set');
+      setNotes(res.notes || '');
+    }
   }
 
   async function handleManualLookup(e: React.FormEvent) {
@@ -117,19 +134,18 @@ export function ScanModal({
     setError('');
     setMessage('');
     setResult(null);
+    setMatchedItem(null);
 
     try {
-      // 1. Try local barcode decode first (works offline too)
       let detectedBarcode = '';
       try {
         const decoder = new Html5Qrcode('hidden-barcode-decoder');
         detectedBarcode = await decoder.scanFile(file, false);
         decoder.clear();
       } catch {
-        // Many Mercedes labels have small barcodes — AI vision will read the printed text!
+        // AI vision reads the printed label text when barcode is too small/glossy
       }
 
-      // 2. Resize photo & send to AI Label Reader endpoint
       const { base64, mimeType } = await resizePhotoToBase64(file);
       setPreviewImg(base64);
 
@@ -145,7 +161,7 @@ export function ScanModal({
       if (!res.aiUsed && !detectedBarcode) {
         if (res.needsApiKey) {
           setError(
-            'Could not read barcode directly and no AI key is set yet. Add a free Gemini API key in Suppliers & AI Setup so AI can read any printed label photo.'
+            'Could not read barcode directly and no AI key is set yet. Add a free Gemini API key in Suppliers & AI so AI can read any printed label photo.'
           );
         } else if (res.aiError) {
           setError(res.aiError);
@@ -159,50 +175,81 @@ export function ScanModal({
     }
   }
 
-  async function handleAdjustExisting(item: Item, delta: number) {
+  async function handleTakeOneOut() {
+    if (!matchedItem) return;
     setBusy(true);
+    setError('');
     try {
-      const updated = await api.adjustItem(item.id, delta);
+      const nextQty = Math.max(0, matchedItem.quantity - 1);
+      const updated = await api.updateItem(matchedItem.id, {
+        name: productName.trim() || matchedItem.name,
+        sku: refCode.trim(),
+        supplier: supplier.trim(),
+        shelf: shelf.trim().toUpperCase(),
+        quantity: nextQty,
+        notes: notes.trim(),
+      });
       await onSaved();
-      setMessage(`Updated "${updated.name}" → Qty: ${updated.quantity} ${updated.unit}`);
-      setResult((prev) =>
-        prev
-          ? {
-              ...prev,
-              exactMatches: prev.exactMatches.map((m) => (m.id === updated.id ? updated : m)),
-            }
-          : null
-      );
+      setMatchedItem(updated);
+      setMessage(`Used 1 of "${updated.name}" → remaining: ${updated.quantity} ${updated.unit}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Update failed.');
     } finally {
       setBusy(false);
     }
   }
 
-  async function handleSaveNew(e: React.FormEvent) {
+  async function handleSaveScanned(e: React.FormEvent) {
     e.preventDefault();
     if (!productName.trim()) {
-      setError('Enter the product name before saving.');
+      setError('Enter a product name.');
       return;
     }
+
+    const enteredNum = Math.max(0, Number(qtyInput) || 0);
     setBusy(true);
     setError('');
     try {
-      await api.createItem({
-        name: productName.trim(),
-        sku: refCode.trim(),
-        barcode: result?.compactCode || refCode.trim(),
-        supplier: supplier.trim(),
-        shelf: shelf.trim().toUpperCase(),
-        quantity: Number(qty) || 1,
-        min_quantity: 1,
-        unit: 'pcs',
-        notes: notes.trim(),
-      });
-      await onSaved();
-      setMessage(`Saved "${productName.trim()}" (${refCode || 'no ref'}) to Shelf ${shelf.toUpperCase()}`);
+      if (matchedItem) {
+        const finalQty =
+          qtyMode === 'add' ? matchedItem.quantity + enteredNum : enteredNum;
+        const updated = await api.updateItem(matchedItem.id, {
+          name: productName.trim(),
+          sku: refCode.trim(),
+          barcode: result?.compactCode || matchedItem.barcode || refCode.trim(),
+          supplier: supplier.trim(),
+          shelf: shelf.trim().toUpperCase(),
+          quantity: finalQty,
+          notes: notes.trim(),
+        });
+        await onSaved();
+        setMessage(
+          `Saved "${updated.name}" — Qty is now ${updated.quantity} ${updated.unit} (Shelf ${updated.shelf || '-'})`
+        );
+      } else {
+        const created = await api.createItem({
+          name: productName.trim(),
+          sku: refCode.trim(),
+          barcode: result?.compactCode || refCode.trim(),
+          supplier: supplier.trim(),
+          shelf: shelf.trim().toUpperCase(),
+          quantity: enteredNum,
+          min_quantity: 1,
+          unit: 'pcs',
+          notes: notes.trim(),
+        });
+        await onSaved();
+        setMessage(
+          `Added "${created.name}" (${created.quantity} ${created.unit}) to Shelf ${created.shelf || '-'}`
+        );
+      }
+
+      // Reset for next scan while keeping Shelf & Supplier ready
       setResult(null);
+      setMatchedItem(null);
       setPreviewImg('');
       setCodeInput('');
+      setQtyInput('1');
       inputRef.current?.focus();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save item.');
@@ -211,18 +258,23 @@ export function ScanModal({
     }
   }
 
+  const enteredQtyNum = Math.max(0, Number(qtyInput) || 0);
+  const previewNewTotal = matchedItem
+    ? qtyMode === 'add'
+      ? matchedItem.quantity + enteredQtyNum
+      : enteredQtyNum
+    : enteredQtyNum;
+
   return (
     <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4 overflow-y-auto">
       <div className="bg-white border border-gray-300 rounded-md w-full max-w-xl shadow-lg my-auto max-h-[92vh] flex flex-col">
         <div className="px-4 py-3 border-b border-gray-200 flex items-center justify-between">
           <div>
             <h2 className="font-semibold text-base text-gray-900">
-              Scan Label / Barcode
+              Scan Code & Add Parts
             </h2>
             <p className="text-xs text-gray-500">
-              {meta?.aiConfigured
-                ? `AI Label Reader active (${meta.aiProvider}) — take a photo of any Mercedes box or barcode.`
-                : 'Take a photo of a barcode, or add a free Gemini API key so AI reads printed labels too.'}
+              Scan barcode or take a label photo, set how many you have, and rename if needed.
             </p>
           </div>
           <button
@@ -235,10 +287,9 @@ export function ScanModal({
         </div>
 
         <div className="p-4 space-y-4 overflow-y-auto">
-          {/* AI Key notice if not configured */}
           {meta && !meta.aiConfigured && (
             <div className="bg-blue-50 border border-blue-200 rounded p-2.5 text-xs text-blue-900 flex items-center justify-between gap-2">
-              <span>Want AI to read printed Mercedes reference labels from photos?</span>
+              <span>Add a free Gemini API key so AI reads printed Mercedes labels from photos.</span>
               <button
                 type="button"
                 onClick={() => {
@@ -253,28 +304,26 @@ export function ScanModal({
           )}
 
           {/* Photo upload / Camera button */}
-          <div className="flex flex-col sm:flex-row gap-2">
-            <label className="flex-1 text-center px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded text-sm font-medium cursor-pointer">
-              {busy ? 'Reading label...' : 'Take Photo of Box / Label (AI + Barcode)'}
-              <input
-                type="file"
-                accept="image/*"
-                capture="environment"
-                onChange={handlePhotoSelected}
-                disabled={busy}
-                className="hidden"
-              />
-            </label>
-          </div>
+          <label className="block w-full text-center px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded text-sm font-medium cursor-pointer">
+            {busy ? 'Reading label...' : 'Take Photo of Box / Barcode (AI + Barcode)'}
+            <input
+              type="file"
+              accept="image/*"
+              capture="environment"
+              onChange={handlePhotoSelected}
+              disabled={busy}
+              className="hidden"
+            />
+          </label>
 
-          {/* Or USB scanner / manual code */}
+          {/* USB scanner / manual OEM code */}
           <form onSubmit={handleManualLookup} className="flex gap-2">
             <input
               ref={inputRef}
               type="text"
               value={codeInput}
               onChange={(e) => setCodeInput(e.target.value)}
-              placeholder="Or scan with USB scanner / type OEM ref (e.g. A2058850123)"
+              placeholder="Scan with USB scanner or type code (e.g. A2058850123)"
               className="flex-1 border border-gray-300 rounded px-3 py-1.5 text-sm font-mono"
             />
             <button
@@ -290,14 +339,16 @@ export function ScanModal({
 
           {previewImg && (
             <div className="flex items-center gap-3 bg-gray-50 border border-gray-200 rounded p-2">
-              <img src={previewImg} alt="Scanned label" className="h-16 w-16 object-cover rounded border" />
+              <img
+                src={previewImg}
+                alt="Scanned label"
+                className="h-14 w-14 object-cover rounded border"
+              />
               <div className="text-xs text-gray-600">
-                {result?.aiUsed
-                  ? `Read by AI (${result.aiProvider})`
-                  : 'Photo loaded'}
-                {result?.reference && (
+                {result?.aiUsed ? `Detected by AI (${result.aiProvider})` : 'Photo scanned'}
+                {refCode && (
                   <div className="font-mono font-semibold text-gray-900 mt-0.5">
-                    Ref: {result.reference}
+                    Ref: {refCode}
                   </div>
                 )}
               </div>
@@ -316,62 +367,28 @@ export function ScanModal({
             </div>
           )}
 
-          {/* Already in stock */}
-          {result && result.exactMatches.length > 0 && (
-            <div className="space-y-2">
-              {result.exactMatches.map((item) => (
-                <div
-                  key={item.id}
-                  className="bg-green-50 border border-green-400 rounded p-3 space-y-2"
-                >
-                  <div className="text-xs font-bold text-green-800 uppercase">
-                    Already in stock — do not buy again
-                  </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <div className="font-semibold text-gray-900 text-sm">{item.name}</div>
-                      <div className="text-xs text-gray-600 mt-0.5">
-                        Ref: <span className="font-mono">{item.sku || '-'}</span> | Shelf:{' '}
-                        <strong>{item.shelf || 'None'}</strong> | Supplier: {item.supplier || '-'}
-                      </div>
-                    </div>
-                    <div className="text-lg font-bold font-mono text-green-800">
-                      {item.quantity} {item.unit}
-                    </div>
-                  </div>
-                  <div className="flex gap-2 pt-1">
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => handleAdjustExisting(item, 1)}
-                      className="px-3 py-1 bg-green-700 hover:bg-green-800 text-white rounded text-xs font-medium cursor-pointer"
-                    >
-                      +1 Add Stock
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy || item.quantity <= 0}
-                      onClick={() => handleAdjustExisting(item, -1)}
-                      className="px-3 py-1 bg-white border border-gray-300 hover:bg-gray-100 rounded text-xs font-medium cursor-pointer"
-                    >
-                      -1 Used
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {/* New item -> save */}
-          {result && result.exactMatches.length === 0 && (
+          {/* Unified Editable Form (works for BOTH existing items and brand-new items!) */}
+          {result && (
             <form
-              onSubmit={handleSaveNew}
-              className="border border-gray-200 bg-gray-50 rounded p-3.5 space-y-3"
+              onSubmit={handleSaveScanned}
+              className={`border rounded p-3.5 space-y-3 ${
+                matchedItem
+                  ? 'bg-green-50 border-green-400'
+                  : 'bg-gray-50 border-gray-300'
+              }`}
             >
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-gray-700 uppercase">
-                  Not in inventory yet — Add it now
-                </span>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                {matchedItem ? (
+                  <div className="text-xs font-bold text-green-900">
+                    ALREADY IN STOCK — Current Qty: {matchedItem.quantity} {matchedItem.unit} (Shelf{' '}
+                    {matchedItem.shelf || '-'})
+                  </div>
+                ) : (
+                  <div className="text-xs font-bold text-gray-800 uppercase">
+                    New Part — Confirm name & how many
+                  </div>
+                )}
+
                 {refCode && (
                   <a
                     href={`https://www.google.com/search?q=${encodeURIComponent(
@@ -381,15 +398,31 @@ export function ScanModal({
                     rel="noreferrer"
                     className="text-xs text-blue-700 underline"
                   >
-                    Google this ref
+                    Google ref
                   </a>
                 )}
               </div>
 
+              {/* Editable Product Name (Rename anytime if AI/existing name is wrong) */}
+              <div>
+                <label className="block text-xs font-medium text-gray-700 mb-1">
+                  Product Name * (edit to rename if incorrect)
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={productName}
+                  onChange={(e) => setProductName(e.target.value)}
+                  placeholder="Type or fix the product name..."
+                  className="w-full border border-gray-300 bg-white rounded px-2.5 py-1.5 text-sm font-medium"
+                />
+              </div>
+
+              {/* Reference & Shelf */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
                   <label className="block text-xs font-medium text-gray-700 mb-1">
-                    Detected Reference
+                    Reference / Code
                   </label>
                   <input
                     type="text"
@@ -412,22 +445,48 @@ export function ScanModal({
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-medium text-gray-700 mb-1">
-                  Product Name *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={productName}
-                  onChange={(e) => setProductName(e.target.value)}
-                  placeholder="Enter product name"
-                  className="w-full border border-gray-300 bg-white rounded px-2.5 py-1.5 text-sm"
-                />
-              </div>
+              {/* Quantity & Supplier */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-xs font-medium text-gray-700">
+                      {matchedItem
+                        ? qtyMode === 'add'
+                          ? 'How many to add'
+                          : 'Set exact total'
+                        : 'How many are there (Qty)'}
+                    </label>
+                    {matchedItem && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const nextMode = qtyMode === 'add' ? 'set' : 'add';
+                          setQtyMode(nextMode);
+                          setQtyInput(nextMode === 'set' ? String(matchedItem.quantity) : '1');
+                        }}
+                        className="text-[11px] text-blue-700 underline cursor-pointer"
+                      >
+                        {qtyMode === 'add' ? 'Set exact total instead' : 'Add to stock instead'}
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="number"
+                      min={0}
+                      value={qtyInput}
+                      onChange={(e) => setQtyInput(e.target.value)}
+                      className="w-24 border border-gray-300 bg-white rounded px-2.5 py-1.5 text-sm font-mono font-semibold"
+                    />
+                    {matchedItem && (
+                      <span className="text-xs text-gray-700">
+                        → New total: <strong>{previewNewTotal}</strong>
+                      </span>
+                    )}
+                  </div>
+                </div>
 
-              <div className="grid grid-cols-3 gap-2.5">
-                <div className="col-span-2">
+                <div>
                   <label className="block text-xs font-medium text-gray-700 mb-1">Supplier</label>
                   <select
                     value={supplier}
@@ -442,25 +501,34 @@ export function ScanModal({
                     ))}
                   </select>
                 </div>
-                <div>
-                  <label className="block text-xs font-medium text-gray-700 mb-1">Qty</label>
-                  <input
-                    type="number"
-                    min={1}
-                    value={qty}
-                    onChange={(e) => setQty(e.target.value)}
-                    className="w-full border border-gray-300 bg-white rounded px-2.5 py-1.5 text-sm"
-                  />
-                </div>
               </div>
 
-              <div className="flex justify-end">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-black/10">
+                {matchedItem ? (
+                  <button
+                    type="button"
+                    disabled={busy || matchedItem.quantity <= 0}
+                    onClick={handleTakeOneOut}
+                    className="px-3 py-1.5 bg-white border border-gray-300 hover:bg-gray-100 rounded text-xs font-medium text-gray-800 cursor-pointer"
+                  >
+                    -1 Used
+                  </button>
+                ) : (
+                  <span />
+                )}
+
                 <button
                   type="submit"
                   disabled={busy}
                   className="px-4 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded text-sm font-medium cursor-pointer"
                 >
-                  Save Item
+                  {busy
+                    ? 'Saving...'
+                    : matchedItem
+                      ? qtyMode === 'add'
+                        ? `Add +${enteredQtyNum} & Save`
+                        : `Set Qty to ${enteredQtyNum} & Save`
+                      : `Add Part (Qty: ${enteredQtyNum})`}
                 </button>
               </div>
             </form>
