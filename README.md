@@ -1,20 +1,17 @@
-# ShopVault — Workshop Inventory Manager
+# Workshop Inventory
 
-A fast, local-first workshop inventory management web app built to stop duplicate purchases, track Mercedes-Benz OEM parts & workshop consumables, manage tools, and scan barcodes from phones or PCs.
+Simple, clean web app to track workshop parts and Mercedes-Benz stock so you don't buy the same material twice.
 
-## Key Features
+## Features
 
-- **Check Before Buying**: Instant search across names, nicknames, Mercedes OEM part numbers (space-insensitive), barcodes, suppliers, and bins so you never buy duplicates.
-- **Barcode & Mercedes OEM Scanner**: Scan with a phone camera photo (works over local Wi-Fi), PC webcam, or USB/Bluetooth barcode gun. Automatically decodes Mercedes-Benz OEM part labels (`A...`, `N...`, `B...`, `Q...`) and links suppliers.
-- **Quick Bulk Add (1 Shelf at a Time)**: Lock a bin & supplier and dump 20+ items via multi-line paste / phone voice dictation or rapid-fire Enter-to-add entry, with automatic duplicate detection & stock merging.
-- **Supplier Tracking**: Pre-loaded with workshop suppliers (including Mercedes dealers) with supplier filters across the catalog.
-- **Storage Bins & Printable QR Labels**: Organize by Zone → Bin Code (`A-1-1`, `MB-1`, `T-WALL-1`) and print cut-out QR sticker sheets that open directly to that bin or item on your phone.
-- **Tool Check-Out & Repair Tracking**: See who has a tool and for which job, or flag tools needing maintenance.
-- **Smart Shopping List & CSV/JSON Backup**: Auto-generated low/out-of-stock buy list with one-click copy for phone and Excel CSV import/export.
+- **Simple Inventory Table**: Search by Mercedes OEM reference (`A205...`, `N000...`), product name, supplier, or shelf, with quick `- / +` stock buttons and Low Stock filter.
+- **All Suppliers in One Place**: Pre-loaded with your workshop suppliers (`MB Motors S.A`, `STERN MOTOR`, `AD BOSCH RECANVIS, S.L.`, `Euma Pro 2020 S.L.U`, `AICRAG`, etc.) — filter items by supplier or add/remove suppliers anytime.
+- **AI Photo + Barcode Label Scanner**: Take a photo of a Mercedes box/bag or scan with a USB barcode gun. Uses Gemini (or OpenAI) vision AI to read the printed reference, product name, and supplier automatically, and checks if you already have it in stock.
+- **Local SQLite Database**: Everything is stored locally in `data/workshop.db`. Export to CSV anytime.
 
-## Quick Start
+## Run Locally
 
-Requires **Node.js 22.5+** (uses built-in `node:sqlite`, zero external database setup).
+Requires Node.js 22.5+.
 
 ```bash
 npm install
@@ -22,10 +19,10 @@ npm run build
 npm start
 ```
 
-Or on Windows, double-click `start-workshop.bat`.
+Or double-click `start-workshop.bat` on Windows.
 
-Then open:
-- **PC Browser**: `http://localhost:3000`
-- **Phone / Tablet (same Wi-Fi)**: use the LAN IP printed in the terminal (e.g., `http://192.168.x.x:3000`)
+- PC: `http://localhost:3000`
+- Phone (same Wi-Fi): check the LAN URL printed in the terminal.
 
-All data is saved locally in `data/workshop.db`.
+### Optional: Enable AI Photo Label Reading
+Open **Suppliers & AI** inside the app and paste a free Google Gemini API key (from `aistudio.google.com/apikey`), or set `GEMINI_API_KEY` in your environment before running `npm start`.

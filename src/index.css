@@ -1,37 +1,7 @@
 @import "tailwindcss";
 
-@layer base {
-  body {
-    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-    background-color: #f4f5f7;
-    color: #0f172a;
-  }
-
-  .font-mono-code {
-    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-    font-variant-numeric: tabular-nums;
-  }
-}
-
-/* Print layout for QR Label Sheets */
-@media print {
-  body * {
-    visibility: hidden;
-  }
-  #qr-print-sheet,
-  #qr-print-sheet * {
-    visibility: visible;
-  }
-  #qr-print-sheet {
-    position: absolute;
-    left: 0;
-    top: 0;
-    width: 100%;
-    padding: 0 !important;
-    margin: 0 !important;
-    background: white !important;
-  }
-  .no-print {
-    display: none !important;
-  }
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  background: #f5f5f5;
+  color: #1f2937;
 }
