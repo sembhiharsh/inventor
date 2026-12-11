@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { api } from './api';
 import type { Item, MetaInfo, Supplier } from './types';
+import { STRINGS, translateFamily, type Lang } from './i18n';
 import { ItemForm } from './components/ItemForm';
 import { ScanModal } from './components/ScanModal';
 import { SuppliersModal } from './components/SuppliersModal';
@@ -29,6 +30,7 @@ function cleanCode(s: string) {
 const DEFAULT_FAMILIES = [
   'Filters',
   'Oils & Fluids',
+  'Tires',
   'Brakes',
   'Wipers & Service',
   'Clips & Fasteners',
@@ -41,6 +43,7 @@ const DEFAULT_FAMILIES = [
 const FAMILY_STYLES: Record<string, string> = {
   Filters: 'bg-sky-50 text-sky-700 border-sky-200',
   'Oils & Fluids': 'bg-amber-50 text-amber-800 border-amber-200',
+  Tires: 'bg-zinc-900 text-white border-zinc-800',
   Brakes: 'bg-rose-50 text-rose-700 border-rose-200',
   'Wipers & Service': 'bg-indigo-50 text-indigo-700 border-indigo-200',
   'Clips & Fasteners': 'bg-slate-100 text-slate-700 border-slate-200',
@@ -53,6 +56,18 @@ type StockView = 'all' | 'in_stock' | 'low' | 'mercedes';
 type SortField = 'updated' | 'sku' | 'name' | 'category' | 'supplier' | 'shelf' | 'quantity';
 
 export default function App() {
+  const [lang, setLang] = useState<Lang>(() => {
+    const saved = localStorage.getItem('workshop_lang');
+    if (saved === 'es' || saved === 'ca' || saved === 'en') return saved;
+    return 'es';
+  });
+  const t = STRINGS[lang];
+
+  function changeLang(next: Lang) {
+    setLang(next);
+    localStorage.setItem('workshop_lang', next);
+  }
+
   const [items, setItems] = useState<Item[]>([]);
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [meta, setMeta] = useState<MetaInfo | null>(null);
@@ -218,19 +233,19 @@ export default function App() {
   }
 
   async function handleDelete(item: Item) {
-    if (!window.confirm(`Delete "${item.name}" from inventory?`)) return;
+    if (!window.confirm(`${t.confirmDelete} ("${item.name}")`)) return;
     await api.deleteItem(item.id);
     await loadData();
-    notify(`Deleted ${item.name}`);
+    notify(`${t.deleted}: ${item.name}`);
   }
 
   async function handleClearSample() {
-    if (!window.confirm('Remove pre-loaded sample items so you can start with your real stock?')) {
+    if (!window.confirm(t.confirmClearSamples)) {
       return;
     }
     await api.clearSample();
     await loadData();
-    notify('Sample items removed');
+    notify(t.clearSamples);
   }
 
   function handleExportCsv() {
@@ -277,24 +292,40 @@ export default function App() {
             </div>
             <div className="truncate">
               <h1 className="text-sm sm:text-base font-semibold tracking-tight text-slate-900 leading-tight">
-                Workshop Inventory
+                {t.appTitle}
               </h1>
-              <p className="text-[11px] text-slate-500 hidden sm:block">
-                Parts, Mercedes OEM stock & suppliers
-              </p>
+              <p className="text-[11px] text-slate-500 hidden sm:block">{t.appSubtitle}</p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            {/* ES / CA / EN Language Switcher */}
+            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-[11px] font-semibold">
+              {(['es', 'ca', 'en'] as Lang[]).map((code) => (
+                <button
+                  key={code}
+                  type="button"
+                  onClick={() => changeLang(code)}
+                  className={`px-2 py-1 rounded-md uppercase transition-colors cursor-pointer ${
+                    lang === code
+                      ? 'bg-white text-slate-900 shadow-2xs'
+                      : 'text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  {code}
+                </button>
+              ))}
+            </div>
+
             <button
               type="button"
               onClick={() => setScanOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-medium shadow-xs transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-medium shadow-xs transition-colors cursor-pointer"
             >
               <ScanBarcode className="h-4 w-4" />
-              <span>Scan Code</span>
+              <span className="hidden sm:inline">{t.scanCode}</span>
               {meta?.aiConfigured && (
-                <span className="hidden sm:inline-flex items-center gap-0.5 text-[10px] bg-blue-500 px-1.5 py-0.5 rounded font-semibold">
+                <span className="hidden md:inline-flex items-center gap-0.5 text-[10px] bg-blue-500 px-1.5 py-0.5 rounded font-semibold">
                   <Sparkles className="h-2.5 w-2.5" /> AI
                 </span>
               )}
@@ -310,26 +341,27 @@ export default function App() {
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-medium transition-colors cursor-pointer"
             >
               <Plus className="h-4 w-4" />
-              <span className="hidden sm:inline">Add Part</span>
+              <span>{t.addPart}</span>
             </button>
 
             <button
               type="button"
               onClick={() => setSuppliersOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs sm:text-sm font-medium transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 p-2 sm:px-3 sm:py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs sm:text-sm font-medium transition-colors cursor-pointer"
+              title={t.suppliersAndAi}
             >
               <Building2 className="h-4 w-4 text-slate-500" />
-              <span className="hidden md:inline">Suppliers & AI</span>
+              <span className="hidden md:inline">{t.suppliersAndAi}</span>
             </button>
 
             <button
               type="button"
               onClick={handleExportCsv}
-              title="Export current view to Excel CSV"
-              className="inline-flex items-center justify-center p-2 sm:px-3 sm:py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs sm:text-sm font-medium transition-colors cursor-pointer"
+              title={t.exportedCsv}
+              className="hidden sm:inline-flex items-center justify-center p-2 sm:px-3 sm:py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs sm:text-sm font-medium transition-colors cursor-pointer"
             >
               <Download className="h-4 w-4 text-slate-500" />
-              <span className="hidden lg:inline ml-1.5">CSV</span>
+              <span className="hidden lg:inline ml-1.5">{t.csv}</span>
             </button>
           </div>
         </div>
@@ -347,10 +379,12 @@ export default function App() {
                 : 'bg-white border-slate-200 hover:border-slate-300'
             }`}
           >
-            <div className="text-xs font-medium text-slate-500">All Parts</div>
+            <div className="text-xs font-medium text-slate-500">{t.allParts}</div>
             <div className="mt-1 flex items-baseline gap-2">
               <span className="text-2xl font-bold mono text-slate-900">{stats.totalParts}</span>
-              <span className="text-xs text-slate-400 mono">{stats.totalUnits} units</span>
+              <span className="text-xs text-slate-400 mono">
+                {stats.totalUnits} {t.units}
+              </span>
             </div>
           </button>
 
@@ -364,12 +398,12 @@ export default function App() {
             }`}
           >
             <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-              <span>In Stock</span>
+              <span>{t.inStock}</span>
               <span className="h-2 w-2 rounded-full bg-emerald-500" />
             </div>
             <div className="mt-1 flex items-baseline gap-2">
               <span className="text-2xl font-bold mono text-slate-900">{stats.inStock}</span>
-              <span className="text-xs text-emerald-700 font-medium">ready on shelf</span>
+              <span className="text-xs text-emerald-700 font-medium">{t.readyOnShelf}</span>
             </div>
           </button>
 
@@ -383,12 +417,12 @@ export default function App() {
             }`}
           >
             <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-              <span>Low / Out of Stock</span>
+              <span>{t.lowOrOut}</span>
               <span className="h-2 w-2 rounded-full bg-amber-500" />
             </div>
             <div className="mt-1 flex items-baseline gap-2">
               <span className="text-2xl font-bold mono text-slate-900">{stats.lowOrOut}</span>
-              <span className="text-xs text-amber-700 font-medium">need to order</span>
+              <span className="text-xs text-amber-700 font-medium">{t.needToOrder}</span>
             </div>
           </button>
 
@@ -402,7 +436,7 @@ export default function App() {
             }`}
           >
             <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-              <span>Mercedes Parts</span>
+              <span>{t.mercedesParts}</span>
               <span className="h-2 w-2 rounded-full bg-blue-600" />
             </div>
             <div className="mt-1 flex items-baseline gap-2">
@@ -421,7 +455,7 @@ export default function App() {
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Check before buying: type Mercedes ref (A205...), part name, shelf, or supplier..."
+                placeholder={t.searchPlaceholder}
                 className="w-full rounded-lg border border-slate-300 pl-10 pr-9 py-2.5 text-sm placeholder:text-slate-400 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15"
               />
               {search && (
@@ -440,7 +474,9 @@ export default function App() {
               onChange={(e) => setSupplierFilter(e.target.value)}
               className="rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-700 sm:w-60 focus:outline-none focus:border-blue-600"
             >
-              <option value="all">All Suppliers ({suppliers.length})</option>
+              <option value="all">
+                {t.allSuppliers} ({suppliers.length})
+              </option>
               {suppliers.map((s) => (
                 <option key={s.id} value={s.name}>
                   {s.is_mercedes ? '★ ' : ''}
@@ -453,7 +489,7 @@ export default function App() {
           {/* 1-Click Family Filter Pills */}
           <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mr-1 shrink-0">
-              Family:
+              {t.familyLabel}
             </span>
             <button
               type="button"
@@ -464,10 +500,10 @@ export default function App() {
                   : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
               }`}
             >
-              All ({items.length})
+              {t.all} ({items.length})
             </button>
             {families
-              .filter((f) => (familyCounts[f] || 0) > 0 || DEFAULT_FAMILIES.slice(0, 7).includes(f))
+              .filter((f) => (familyCounts[f] || 0) > 0 || DEFAULT_FAMILIES.slice(0, 8).includes(f))
               .map((fam) => {
                 const active = familyFilter.toLowerCase() === fam.toLowerCase();
                 const count = familyCounts[fam] || 0;
@@ -482,7 +518,7 @@ export default function App() {
                         : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                     }`}
                   >
-                    {fam}
+                    {translateFamily(fam, lang)}
                     {count > 0 && (
                       <span
                         className={`ml-1.5 mono text-[10px] ${
@@ -500,7 +536,7 @@ export default function App() {
           {/* 1-Click Supplier Chips */}
           <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 border-t border-slate-100 pt-2.5">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mr-1 shrink-0">
-              Supplier:
+              {t.supplierLabel}
             </span>
             <button
               type="button"
@@ -511,7 +547,7 @@ export default function App() {
                   : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
               }`}
             >
-              All
+              {t.all}
             </button>
             {topSupplierChips.map((s) => {
               const active = supplierFilter.toLowerCase() === s.name.toLowerCase();
@@ -535,7 +571,7 @@ export default function App() {
               onClick={() => setSuppliersOpen(true)}
               className="px-2.5 py-1 rounded-md text-xs font-medium text-blue-700 hover:bg-blue-50 shrink-0 cursor-pointer"
             >
-              Manage all →
+              {t.manageAll}
             </button>
           </div>
         </div>
@@ -557,12 +593,12 @@ export default function App() {
               )}
               {matchedStockTotal > 0 ? (
                 <span>
-                  <strong>Already in stock:</strong> {matchedStockTotal} total unit(s) across{' '}
-                  {filteredItems.length} matching item(s) below — check your shelves before ordering.
+                  <strong>{t.alreadyInStockVerdict}</strong> {matchedStockTotal}{' '}
+                  {t.totalUnitsAcross} {filteredItems.length} {t.checkShelvesBeforeBuying}
                 </span>
               ) : (
                 <span>
-                  Nothing in stock matching <strong>"{search.trim()}"</strong> — safe to order.
+                  {t.nothingMatching} <strong>"{search.trim()}"</strong> {t.safeToOrder}
                 </span>
               )}
             </div>
@@ -576,7 +612,7 @@ export default function App() {
                 }}
                 className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium shrink-0 cursor-pointer"
               >
-                + Add "{search.trim()}"
+                + {t.addPart} "{search.trim()}"
               </button>
             )}
           </div>
@@ -585,13 +621,11 @@ export default function App() {
         {/* Main Inventory Table (Desktop) + Clean Cards (Mobile) */}
         <div className="bg-white border border-slate-200 rounded-xl shadow-2xs overflow-hidden">
           {loading ? (
-            <div className="p-12 text-center text-sm text-slate-400">Loading inventory...</div>
+            <div className="p-12 text-center text-sm text-slate-400">{t.loading}</div>
           ) : filteredItems.length === 0 ? (
             <div className="p-12 text-center space-y-2">
-              <p className="text-sm font-medium text-slate-700">No items match your current filter.</p>
-              <p className="text-xs text-slate-500">
-                Try clearing filters, or click <strong>Scan Code</strong> to add parts directly from a box.
-              </p>
+              <p className="text-sm font-medium text-slate-700">{t.noItemsMatch}</p>
+              <p className="text-xs text-slate-500">{t.noItemsHint}</p>
               {(search || familyFilter !== 'all' || supplierFilter !== 'all' || stockView !== 'all') && (
                 <button
                   type="button"
@@ -603,7 +637,7 @@ export default function App() {
                   }}
                   className="mt-2 px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
                 >
-                  Reset all filters
+                  {t.resetFilters}
                 </button>
               )}
             </div>
@@ -620,7 +654,7 @@ export default function App() {
                           onClick={() => toggleSort('sku')}
                           className="inline-flex items-center gap-1 hover:text-slate-900 cursor-pointer"
                         >
-                          Reference <ArrowUpDown className="h-3 w-3" />
+                          {t.colRef} <ArrowUpDown className="h-3 w-3" />
                         </button>
                       </th>
                       <th className="px-4 py-3">
@@ -629,7 +663,7 @@ export default function App() {
                           onClick={() => toggleSort('name')}
                           className="inline-flex items-center gap-1 hover:text-slate-900 cursor-pointer"
                         >
-                          Product Name <ArrowUpDown className="h-3 w-3" />
+                          {t.colName} <ArrowUpDown className="h-3 w-3" />
                         </button>
                       </th>
                       <th className="px-4 py-3">
@@ -638,7 +672,7 @@ export default function App() {
                           onClick={() => toggleSort('category')}
                           className="inline-flex items-center gap-1 hover:text-slate-900 cursor-pointer"
                         >
-                          Family <ArrowUpDown className="h-3 w-3" />
+                          {t.colFamily} <ArrowUpDown className="h-3 w-3" />
                         </button>
                       </th>
                       <th className="px-4 py-3">
@@ -647,7 +681,7 @@ export default function App() {
                           onClick={() => toggleSort('supplier')}
                           className="inline-flex items-center gap-1 hover:text-slate-900 cursor-pointer"
                         >
-                          Supplier <ArrowUpDown className="h-3 w-3" />
+                          {t.colSupplier} <ArrowUpDown className="h-3 w-3" />
                         </button>
                       </th>
                       <th className="px-4 py-3">
@@ -656,7 +690,7 @@ export default function App() {
                           onClick={() => toggleSort('shelf')}
                           className="inline-flex items-center gap-1 hover:text-slate-900 cursor-pointer"
                         >
-                          Shelf <ArrowUpDown className="h-3 w-3" />
+                          {t.colShelf} <ArrowUpDown className="h-3 w-3" />
                         </button>
                       </th>
                       <th className="px-4 py-3 text-center">
@@ -665,10 +699,10 @@ export default function App() {
                           onClick={() => toggleSort('quantity')}
                           className="inline-flex items-center gap-1 hover:text-slate-900 cursor-pointer"
                         >
-                          Stock <ArrowUpDown className="h-3 w-3" />
+                          {t.colStock} <ArrowUpDown className="h-3 w-3" />
                         </button>
                       </th>
-                      <th className="px-4 py-3 text-right">Actions</th>
+                      <th className="px-4 py-3 text-right">{t.colActions}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -708,7 +742,7 @@ export default function App() {
                                 'bg-slate-100 text-slate-700 border-slate-200'
                               }`}
                             >
-                              {item.category || 'General'}
+                              {translateFamily(item.category || 'General', lang)}
                             </button>
                           </td>
 
@@ -817,7 +851,7 @@ export default function App() {
                                 'bg-slate-100 text-slate-700 border-slate-200'
                               }`}
                             >
-                              {item.category || 'General'}
+                              {translateFamily(item.category || 'General', lang)}
                             </span>
                             {item.sku && (
                               <span className="mono text-[11px] text-slate-700 bg-slate-100 px-1.5 py-0.5 rounded">
@@ -866,7 +900,7 @@ export default function App() {
                                 : 'bg-emerald-50 text-emerald-800'
                           }`}
                         >
-                          {isOut ? 'Out of stock' : isLow ? 'Low stock' : 'In stock'}
+                          {isOut ? t.outOfStock : isLow ? t.lowStock : t.inStock}
                         </span>
                         <div className="flex items-center gap-2">
                           <button
@@ -902,14 +936,14 @@ export default function App() {
       <footer className="max-w-7xl w-full mx-auto px-4 sm:px-6 py-4 text-xs text-slate-500 flex flex-wrap items-center justify-between gap-2">
         <div className="inline-flex items-center gap-1.5">
           <Smartphone className="h-3.5 w-3.5 text-slate-400" />
-          <span>Phone URL on shop Wi-Fi:</span>
+          <span>{t.phoneUrl}</span>
           <span className="mono font-medium text-slate-700 select-all">
             {meta?.networkUrls?.[0] || 'http://localhost:3000'}
           </span>
         </div>
         <div className="flex items-center gap-4">
           <span>
-            Showing {filteredItems.length} of {items.length} parts
+            {t.showing} {filteredItems.length} {t.of} {items.length} {t.parts}
           </span>
           {hasSampleItems && (
             <button
@@ -917,7 +951,7 @@ export default function App() {
               onClick={handleClearSample}
               className="text-rose-600 hover:underline font-medium cursor-pointer"
             >
-              Clear sample items
+              {t.clearSamples}
             </button>
           )}
         </div>
@@ -926,6 +960,7 @@ export default function App() {
       {/* Modals */}
       <ItemForm
         open={formOpen}
+        lang={lang}
         item={editingItem}
         initialName={prefillName}
         families={families}
@@ -937,13 +972,14 @@ export default function App() {
         }}
         onSaved={async () => {
           await loadData();
-          notify(editingItem ? 'Part updated' : 'Part added');
+          notify(editingItem ? t.partUpdated : t.partAdded);
         }}
         onEditExisting={(existing) => setEditingItem(existing)}
       />
 
       <ScanModal
         open={scanOpen}
+        lang={lang}
         meta={meta}
         families={families}
         suppliers={suppliers}
@@ -954,6 +990,7 @@ export default function App() {
 
       <SuppliersModal
         open={suppliersOpen}
+        lang={lang}
         suppliers={suppliers}
         meta={meta}
         onClose={() => setSuppliersOpen(false)}

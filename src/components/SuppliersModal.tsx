@@ -2,9 +2,11 @@ import { useState } from 'react';
 import { X, Building2, Sparkles, Plus, Trash2 } from 'lucide-react';
 import type { MetaInfo, Supplier } from '../types';
 import { api } from '../api';
+import { STRINGS, type Lang } from '../i18n';
 
 interface SuppliersModalProps {
   open: boolean;
+  lang: Lang;
   suppliers: Supplier[];
   meta: MetaInfo | null;
   onClose: () => void;
@@ -14,12 +16,14 @@ interface SuppliersModalProps {
 
 export function SuppliersModal({
   open,
+  lang,
   suppliers,
   meta,
   onClose,
   onSelectSupplier,
   onChanged,
 }: SuppliersModalProps) {
+  const t = STRINGS[lang];
   const [newName, setNewName] = useState('');
   const [newCode, setNewCode] = useState('');
   const [isMercedes, setIsMercedes] = useState(false);
@@ -85,10 +89,8 @@ export function SuppliersModal({
               <Building2 className="h-4 w-4" />
             </div>
             <div>
-              <h2 className="font-semibold text-base text-slate-900">Suppliers & AI Scanner</h2>
-              <p className="text-xs text-slate-500">
-                Manage all workshop suppliers in one place and configure AI label reading.
-              </p>
+              <h2 className="font-semibold text-base text-slate-900">{t.suppliersTitle}</h2>
+              <p className="text-xs text-slate-500">{t.suppliersSubtitle}</p>
             </div>
           </div>
           <button
@@ -104,21 +106,21 @@ export function SuppliersModal({
           {/* Add Supplier */}
           <form onSubmit={handleAddSupplier} className="space-y-2.5">
             <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-              All Suppliers ({suppliers.length})
+              {t.allSuppliers} ({suppliers.length})
             </div>
             <div className="flex flex-col sm:flex-row gap-2">
               <input
                 type="text"
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
-                placeholder="Add new supplier name..."
+                placeholder={t.newSupplierPlaceholder}
                 className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:border-blue-600"
               />
               <input
                 type="text"
                 value={newCode}
                 onChange={(e) => setNewCode(e.target.value)}
-                placeholder="Code"
+                placeholder={t.codePlaceholder}
                 className="w-24 rounded-lg border border-slate-300 px-3 py-2 text-sm mono focus:outline-none focus:border-blue-600"
               />
               <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 px-1.5">
@@ -133,7 +135,7 @@ export function SuppliersModal({
                 type="submit"
                 className="inline-flex items-center justify-center gap-1 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-sm font-medium cursor-pointer"
               >
-                <Plus className="h-4 w-4" /> Add
+                <Plus className="h-4 w-4" /> {t.addBtn}
               </button>
             </div>
             {err && <p className="text-xs text-rose-600">{err}</p>}
@@ -175,7 +177,7 @@ export function SuppliersModal({
                           }}
                           className="text-blue-700 hover:underline font-medium cursor-pointer"
                         >
-                          View parts
+                          {t.viewParts}
                         </button>
                         <button
                           type="button"
@@ -198,7 +200,7 @@ export function SuppliersModal({
             <div className="flex items-center justify-between gap-2">
               <div className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-700">
                 <Sparkles className="h-3.5 w-3.5 text-blue-600" />
-                AI Photo Label Scanner (Gemini API)
+                {t.aiScannerTitle}
               </div>
               <span
                 className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
@@ -207,11 +209,11 @@ export function SuppliersModal({
                     : 'bg-slate-200 text-slate-600'
                 }`}
               >
-                {meta?.aiConfigured ? `Active (${meta.aiProvider})` : 'Not configured'}
+                {meta?.aiConfigured ? `${t.active} (${meta.aiProvider})` : t.notConfigured}
               </span>
             </div>
             <p className="text-xs text-slate-600 leading-relaxed">
-              Paste a free Google Gemini API key from{' '}
+              {t.aiHelpText}{' '}
               <a
                 href="https://aistudio.google.com/apikey"
                 target="_blank"
@@ -219,16 +221,14 @@ export function SuppliersModal({
                 className="text-blue-700 font-medium underline"
               >
                 aistudio.google.com/apikey
-              </a>{' '}
-              so taking a photo of any Mercedes label automatically reads the OEM reference and part
-              name. Stored only locally on this PC.
+              </a>
             </p>
             <form onSubmit={handleSaveAiKey} className="flex gap-2">
               <input
                 type="password"
                 value={geminiKey}
                 onChange={(e) => setGeminiKey(e.target.value)}
-                placeholder="Paste Gemini API key (AIza...)"
+                placeholder={t.pasteKeyPlaceholder}
                 className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm mono focus:outline-none focus:border-blue-600"
               />
               <button
@@ -236,7 +236,7 @@ export function SuppliersModal({
                 disabled={savingKey}
                 className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-medium cursor-pointer"
               >
-                {savingKey ? 'Saving...' : 'Save Key'}
+                {savingKey ? t.saving : t.saveKey}
               </button>
             </form>
             {keyMsg && <p className="text-xs font-medium text-emerald-700">{keyMsg}</p>}

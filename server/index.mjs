@@ -142,15 +142,15 @@ async function readLabelWithAI(imageBase64, mimeType, supplierNames) {
   const geminiKey = process.env.GEMINI_API_KEY || getSetting('gemini_api_key');
   const openaiKey = process.env.OPENAI_API_KEY || getSetting('openai_api_key');
 
-  const prompt = `You are an automotive workshop parts identifier. Look at this photo of a spare part label, Mercedes-Benz box/bag sticker, or barcode.
+  const prompt = `You are an automotive workshop parts identifier. Look at this photo of a spare part label, tire sidewall/label, Mercedes-Benz box/bag sticker, or barcode.
 Extract the product information and respond with ONLY valid JSON (no markdown, no code fences) with these exact keys:
 {
-  "reference": "exact OEM part number / reference code on the label (e.g. A 205 885 01 23 or N 000000 001425 or barcode number)",
-  "product_name": "short clear product name in English (and Spanish/German label text if helpful, e.g. Air Filter, Oil Filter, Front Bumper Clip)",
+  "reference": "exact OEM part number / reference code / tire size code on the label (e.g. A 205 885 01 23 or 225/45 R18 or barcode number)",
+  "product_name": "short clear product name (e.g. Air Filter, Oil Filter, Tire 225/45 R18 95Y, Front Bumper Clip)",
   "category": "pick the single best matching family from this exact list: ${DEFAULT_FAMILIES.join(', ')}",
-  "supplier": "pick the best matching supplier from this list if obvious (e.g. MB Motors S.A for Mercedes-Benz genuine labels, AD BOSCH RECANVIS, S.L. for Bosch), otherwise empty string. List: ${supplierNames.join(', ')}",
+  "supplier": "pick the best matching supplier from this list if obvious (e.g. MB Motors S.A for Mercedes-Benz genuine labels, Nex Tyres S.L for tires, AD BOSCH RECANVIS, S.L. for Bosch), otherwise empty string. List: ${supplierNames.join(', ')}",
   "quantity": 1,
-  "notes": "any useful extra detail printed on the label (viscosity like 5W-30, dimensions, model, etc.)"
+  "notes": "any useful extra detail printed on the label (viscosity like 5W-30, tire load/speed index, dimensions, model, etc.)"
 }`;
 
   // Strip data URL prefix if sent

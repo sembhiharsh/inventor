@@ -11,9 +11,11 @@ import {
 } from 'lucide-react';
 import type { Item, MetaInfo, ScanResult, Supplier } from '../types';
 import { api } from '../api';
+import { STRINGS, translateFamily, type Lang } from '../i18n';
 
 interface ScanModalProps {
   open: boolean;
+  lang: Lang;
   meta: MetaInfo | null;
   families: string[];
   suppliers: Supplier[];
@@ -58,6 +60,7 @@ function resizePhotoToBase64(file: File): Promise<{ base64: string; mimeType: st
 
 export function ScanModal({
   open,
+  lang,
   meta,
   families,
   suppliers,
@@ -65,6 +68,7 @@ export function ScanModal({
   onSaved,
   onOpenSettings,
 }: ScanModalProps) {
+  const t = STRINGS[lang];
   const [codeInput, setCodeInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<ScanResult | null>(null);
@@ -289,17 +293,15 @@ export function ScanModal({
               <ScanBarcode className="h-4 w-4" />
             </div>
             <div>
-              <h2 className="font-semibold text-base text-slate-900">Scan Code & Add Parts</h2>
-              <p className="text-xs text-slate-500">
-                Scan box label or barcode, set how many, and rename if needed.
-              </p>
+              <h2 className="font-semibold text-base text-slate-900">{t.scanTitle}</h2>
+              <p className="text-xs text-slate-500">{t.scanSubtitle}</p>
             </div>
           </div>
 
           <div className="flex items-center gap-2">
             {meta?.aiConfigured ? (
               <span className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-emerald-50 text-emerald-700 text-[11px] font-semibold border border-emerald-200">
-                <Sparkles className="h-3 w-3" /> AI Ready
+                <Sparkles className="h-3 w-3" /> {t.aiReady}
               </span>
             ) : (
               <button
@@ -310,7 +312,7 @@ export function ScanModal({
                 }}
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-blue-50 hover:bg-blue-100 text-blue-700 text-[11px] font-semibold cursor-pointer"
               >
-                <Sparkles className="h-3 w-3" /> Enable AI
+                <Sparkles className="h-3 w-3" /> {t.enableAi}
               </button>
             )}
             <button
@@ -328,7 +330,7 @@ export function ScanModal({
           <div className="space-y-2.5">
             <label className="flex items-center justify-center gap-2.5 w-full px-4 py-3.5 rounded-xl border-2 border-dashed border-blue-300 bg-blue-50/60 hover:bg-blue-50 text-blue-700 font-semibold text-sm cursor-pointer transition-colors">
               <Camera className="h-5 w-5" />
-              <span>{busy ? 'Reading label...' : 'Take Photo of Box / Barcode Label'}</span>
+              <span>{busy ? t.scanningLabel : t.takePhotoBtn}</span>
               <input
                 type="file"
                 accept="image/*"
@@ -347,7 +349,7 @@ export function ScanModal({
                   type="text"
                   value={codeInput}
                   onChange={(e) => setCodeInput(e.target.value)}
-                  placeholder="Or scan with USB scanner / type OEM ref (e.g. A2058850123)"
+                  placeholder={t.usbPlaceholder}
                   className="w-full rounded-lg border border-slate-300 pl-9 pr-3 py-2 text-sm mono focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15"
                 />
               </div>
@@ -356,7 +358,7 @@ export function ScanModal({
                 disabled={busy || !codeInput.trim()}
                 className="px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-40 text-white text-sm font-medium cursor-pointer"
               >
-                Check
+                {t.checkBtn}
               </button>
             </form>
           </div>
@@ -399,13 +401,11 @@ export function ScanModal({
                 {matchedItem ? (
                   <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-800">
                     <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                    Already in stock: {matchedItem.quantity} {matchedItem.unit} (Shelf{' '}
+                    {t.alreadyInStockScan} {matchedItem.quantity} {matchedItem.unit} ({t.colShelf}{' '}
                     {matchedItem.shelf || '-'})
                   </span>
                 ) : (
-                  <span className="text-xs font-semibold text-slate-700">
-                    New part — verify name & quantity
-                  </span>
+                  <span className="text-xs font-semibold text-slate-700">{t.newPartScan}</span>
                 )}
 
                 {refCode && (
@@ -417,21 +417,21 @@ export function ScanModal({
                     rel="noreferrer"
                     className="inline-flex items-center gap-1 text-xs text-blue-700 hover:underline font-medium"
                   >
-                    Google ref <ExternalLink className="h-3 w-3" />
+                    {t.googleRef} <ExternalLink className="h-3 w-3" />
                   </a>
                 )}
               </div>
 
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Product Name * <span className="text-slate-400 font-normal">(edit to rename)</span>
+                  {t.productNameLabel}
                 </label>
                 <input
                   type="text"
                   required
                   value={productName}
                   onChange={(e) => setProductName(e.target.value)}
-                  placeholder="Enter or fix the product name..."
+                  placeholder={t.productNamePlaceholder}
                   className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15"
                 />
               </div>
@@ -439,7 +439,7 @@ export function ScanModal({
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Reference / Code
+                    {t.colRef}
                   </label>
                   <input
                     type="text"
@@ -449,7 +449,9 @@ export function ScanModal({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Family</label>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    {t.familyField}
+                  </label>
                   <select
                     value={category}
                     onChange={(e) => setCategory(e.target.value)}
@@ -457,20 +459,20 @@ export function ScanModal({
                   >
                     {families.map((fam) => (
                       <option key={fam} value={fam}>
-                        {fam}
+                        {translateFamily(fam, lang)}
                       </option>
                     ))}
                   </select>
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Shelf / Bin
+                    {t.shelfLabel}
                   </label>
                   <input
                     type="text"
                     value={shelf}
                     onChange={(e) => setShelf(e.target.value)}
-                    placeholder="e.g. FLT-1"
+                    placeholder={t.shelfPlaceholder}
                     className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm mono uppercase focus:outline-none focus:border-blue-600"
                   />
                 </div>
@@ -482,9 +484,9 @@ export function ScanModal({
                     <label className="text-xs font-medium text-slate-700">
                       {matchedItem
                         ? qtyMode === 'add'
-                          ? 'How many to add'
-                          : 'Set exact total'
-                        : 'How many (Qty)'}
+                          ? t.howManyAdd
+                          : t.setExactTotal
+                        : t.qtyLabel}
                     </label>
                     {matchedItem && (
                       <button
@@ -496,7 +498,7 @@ export function ScanModal({
                         }}
                         className="text-[11px] text-blue-700 hover:underline font-medium cursor-pointer"
                       >
-                        {qtyMode === 'add' ? 'Set exact' : 'Add to stock'}
+                        {qtyMode === 'add' ? t.setExactBtn : t.addToStockBtn}
                       </button>
                     )}
                   </div>
@@ -510,20 +512,22 @@ export function ScanModal({
                     />
                     {matchedItem && (
                       <span className="text-xs text-slate-600">
-                        New total: <strong className="mono text-slate-900">{previewNewTotal}</strong>
+                        {t.newTotal} <strong className="mono text-slate-900">{previewNewTotal}</strong>
                       </span>
                     )}
                   </div>
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Supplier</label>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    {t.supplierField}
+                  </label>
                   <select
                     value={supplier}
                     onChange={(e) => setSupplier(e.target.value)}
                     className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:outline-none focus:border-blue-600"
                   >
-                    <option value="">-- Select Supplier --</option>
+                    <option value="">{t.selectSupplier}</option>
                     {suppliers.map((s) => (
                       <option key={s.id} value={s.name}>
                         {s.is_mercedes ? '★ ' : ''}
@@ -542,7 +546,7 @@ export function ScanModal({
                     onClick={handleTakeOneOut}
                     className="px-3 py-2 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-xs font-medium text-slate-700 cursor-pointer"
                   >
-                    −1 Used
+                    {t.usedOne}
                   </button>
                 ) : (
                   <span />
@@ -554,12 +558,12 @@ export function ScanModal({
                   className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium cursor-pointer shadow-xs"
                 >
                   {busy
-                    ? 'Saving...'
+                    ? t.saving
                     : matchedItem
                       ? qtyMode === 'add'
-                        ? `Add +${enteredQtyNum} & Save`
-                        : `Set Qty to ${enteredQtyNum} & Save`
-                      : `Add Part (Qty: ${enteredQtyNum})`}
+                        ? `+${enteredQtyNum} · ${t.save}`
+                        : `${enteredQtyNum} · ${t.save}`
+                      : `${t.addPart} (${enteredQtyNum})`}
                 </button>
               </div>
             </form>
@@ -569,7 +573,7 @@ export function ScanModal({
           {sessionHistory.length > 0 && (
             <div className="space-y-1.5 pt-1">
               <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                Saved this session ({sessionHistory.length})
+                {t.savedThisSession} ({sessionHistory.length})
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {sessionHistory.map((entry, idx) => (
