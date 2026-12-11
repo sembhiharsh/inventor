@@ -3,7 +3,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { db, getSetting, initDatabase, setSetting } from './db.mjs';
+import {
+  DEFAULT_FAMILIES,
+  db,
+  getSetting,
+  initDatabase,
+  seedBasicWorkshopCatalog,
+  setSetting,
+} from './db.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -139,10 +146,11 @@ async function readLabelWithAI(imageBase64, mimeType, supplierNames) {
 Extract the product information and respond with ONLY valid JSON (no markdown, no code fences) with these exact keys:
 {
   "reference": "exact OEM part number / reference code on the label (e.g. A 205 885 01 23 or N 000000 001425 or barcode number)",
-  "product_name": "short clear product name in English (and Spanish/German label text if helpful, e.g. Front Bumper Clip or Oil Filter)",
+  "product_name": "short clear product name in English (and Spanish/German label text if helpful, e.g. Air Filter, Oil Filter, Front Bumper Clip)",
+  "category": "pick the single best matching family from this exact list: ${DEFAULT_FAMILIES.join(', ')}",
   "supplier": "pick the best matching supplier from this list if obvious (e.g. MB Motors S.A for Mercedes-Benz genuine labels, AD BOSCH RECANVIS, S.L. for Bosch), otherwise empty string. List: ${supplierNames.join(', ')}",
   "quantity": 1,
-  "notes": "any useful extra detail printed on the label (dimensions, model, color, etc.)"
+  "notes": "any useful extra detail printed on the label (viscosity like 5W-30, dimensions, model, etc.)"
 }`;
 
   // Strip data URL prefix if sent
@@ -228,6 +236,7 @@ app.get('/api/meta', (req, res) => {
     networkUrls: getLocalIPs().map((ip) => `http://${ip}:${port}`),
     aiConfigured: hasGemini || hasOpenAI,
     aiProvider: hasGemini ? 'Gemini' : hasOpenAI ? 'OpenAI' : null,
+    families: DEFAULT_FAMILIES,
   });
 });
 
@@ -314,6 +323,11 @@ app.get('/api/barcode/lookup', async (req, res) => {
   res.json({
     ...decoded,
     product_name: externalTitle || (decoded.isMercedes ? `${decoded.kind} ${decoded.formattedOem}` : ''),
+    category: decoded.isMercedes
+      ? decoded.cleanedCode.startsWith('N')
+        ? 'Clips & Fasteners'
+        : 'Mercedes OEM Parts'
+      : 'General',
     exactMatches,
     similarMatches,
   });
@@ -357,6 +371,13 @@ app.post('/api/ai/scan-label', async (req, res) => {
     product_name:
       aiResult?.parsed?.product_name ||
       (decoded.isMercedes ? `${decoded.kind} ${decoded.formattedOem}` : ''),
+    category:
+      aiResult?.parsed?.category ||
+      (decoded.isMercedes
+        ? decoded.cleanedCode.startsWith('N')
+          ? 'Clips & Fasteners'
+          : 'Mercedes OEM Parts'
+        : 'General'),
     supplier: aiResult?.parsed?.supplier || decoded.suggestedSupplier || '',
     quantity: Math.max(1, Number(aiResult?.parsed?.quantity) || 1),
     notes: aiResult?.parsed?.notes || '',
@@ -393,13 +414,14 @@ app.post('/api/items', (req, res) => {
   const info = db
     .prepare(`
       INSERT INTO items (
-        name, sku, barcode, shelf, supplier, quantity, min_quantity, unit, unit_cost, notes, is_sample, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+        name, sku, barcode, category, shelf, supplier, quantity, min_quantity, unit, unit_cost, notes, is_sample, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
     `)
     .run(
       String(b.name).trim(),
       String(b.sku || '').trim(),
       String(b.barcode || b.sku || '').trim(),
+      String(b.category || 'General').trim() || 'General',
       String(b.shelf || '').trim().toUpperCase(),
       supplier,
       Math.max(0, Number(b.quantity) || 0),
@@ -435,6 +457,7 @@ app.put('/api/items/:id', (req, res) => {
       name = ?,
       sku = ?,
       barcode = ?,
+      category = ?,
       shelf = ?,
       supplier = ?,
       quantity = ?,
@@ -449,6 +472,7 @@ app.put('/api/items/:id', (req, res) => {
     name,
     b.sku !== undefined ? String(b.sku).trim() : existing.sku,
     b.barcode !== undefined ? String(b.barcode).trim() : existing.barcode,
+    b.category !== undefined ? String(b.category).trim() || 'General' : existing.category || 'General',
     b.shelf !== undefined ? String(b.shelf).trim().toUpperCase() : existing.shelf,
     supplier,
     b.quantity !== undefined ? Math.max(0, Number(b.quantity) || 0) : existing.quantity,
@@ -487,6 +511,13 @@ app.delete('/api/items/:id', (req, res) => {
 
 app.post('/api/clear-sample', (req, res) => {
   db.prepare('DELETE FROM items WHERE is_sample = 1').run();
+  res.json({ ok: true });
+});
+
+app.post('/api/load-basics', (req, res) => {
+  // Replace old sample items with the automotive/Mercedes basics catalog while keeping user-added items
+  db.prepare('DELETE FROM items WHERE is_sample = 1').run();
+  seedBasicWorkshopCatalog();
   res.json({ ok: true });
 });
 

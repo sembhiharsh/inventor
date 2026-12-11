@@ -15,6 +15,7 @@ import { api } from '../api';
 interface ScanModalProps {
   open: boolean;
   meta: MetaInfo | null;
+  families: string[];
   suppliers: Supplier[];
   onClose: () => void;
   onSaved: () => Promise<void>;
@@ -58,6 +59,7 @@ function resizePhotoToBase64(file: File): Promise<{ base64: string; mimeType: st
 export function ScanModal({
   open,
   meta,
+  families,
   suppliers,
   onClose,
   onSaved,
@@ -74,6 +76,7 @@ export function ScanModal({
   // Editable fields for BOTH new and existing scanned parts
   const [refCode, setRefCode] = useState('');
   const [productName, setProductName] = useState('');
+  const [category, setCategory] = useState('Filters');
   const [supplier, setSupplier] = useState('MB Motors S.A');
   const [shelf, setShelf] = useState('MB-1');
   const [qtyInput, setQtyInput] = useState('1');
@@ -104,6 +107,7 @@ export function ScanModal({
     if (existing) {
       setRefCode(existing.sku || res.reference || '');
       setProductName(existing.name || '');
+      setCategory(existing.category || res.category || 'General');
       setSupplier(existing.supplier || res.supplier || 'MB Motors S.A');
       setShelf(existing.shelf || shelf || 'MB-1');
       setQtyInput(String(res.quantity || 1));
@@ -112,6 +116,7 @@ export function ScanModal({
     } else {
       setRefCode(res.reference || '');
       setProductName(res.product_name || '');
+      if (res.category) setCategory(res.category);
       if (res.supplier) setSupplier(res.supplier);
       setQtyInput(String(res.quantity || 1));
       setQtyMode('set');
@@ -225,6 +230,7 @@ export function ScanModal({
           name: productName.trim(),
           sku: refCode.trim(),
           barcode: result?.compactCode || matchedItem.barcode || refCode.trim(),
+          category: category.trim() || 'General',
           supplier: supplier.trim(),
           shelf: shelf.trim().toUpperCase(),
           quantity: finalQty,
@@ -239,6 +245,7 @@ export function ScanModal({
           name: productName.trim(),
           sku: refCode.trim(),
           barcode: result?.compactCode || refCode.trim(),
+          category: category.trim() || 'General',
           supplier: supplier.trim(),
           shelf: shelf.trim().toUpperCase(),
           quantity: enteredNum,
@@ -429,7 +436,7 @@ export function ScanModal({
                 />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
                     Reference / Code
@@ -442,14 +449,28 @@ export function ScanModal({
                   />
                 </div>
                 <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Family</label>
+                  <select
+                    value={category}
+                    onChange={(e) => setCategory(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm focus:outline-none focus:border-blue-600"
+                  >
+                    {families.map((fam) => (
+                      <option key={fam} value={fam}>
+                        {fam}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Shelf / Bin <span className="text-slate-400 font-normal">(remembered)</span>
+                    Shelf / Bin
                   </label>
                   <input
                     type="text"
                     value={shelf}
                     onChange={(e) => setShelf(e.target.value)}
-                    placeholder="e.g. MB-1"
+                    placeholder="e.g. FLT-1"
                     className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm mono uppercase focus:outline-none focus:border-blue-600"
                   />
                 </div>

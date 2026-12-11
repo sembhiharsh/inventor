@@ -26,8 +26,31 @@ function cleanCode(s: string) {
   return (s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 }
 
+const DEFAULT_FAMILIES = [
+  'Filters',
+  'Oils & Fluids',
+  'Brakes',
+  'Wipers & Service',
+  'Clips & Fasteners',
+  'Electrical & Lighting',
+  'Paint & Consumables',
+  'Mercedes OEM Parts',
+  'General',
+];
+
+const FAMILY_STYLES: Record<string, string> = {
+  Filters: 'bg-sky-50 text-sky-700 border-sky-200',
+  'Oils & Fluids': 'bg-amber-50 text-amber-800 border-amber-200',
+  Brakes: 'bg-rose-50 text-rose-700 border-rose-200',
+  'Wipers & Service': 'bg-indigo-50 text-indigo-700 border-indigo-200',
+  'Clips & Fasteners': 'bg-slate-100 text-slate-700 border-slate-200',
+  'Electrical & Lighting': 'bg-yellow-50 text-yellow-800 border-yellow-200',
+  'Paint & Consumables': 'bg-purple-50 text-purple-700 border-purple-200',
+  'Mercedes OEM Parts': 'bg-blue-50 text-blue-700 border-blue-200',
+};
+
 type StockView = 'all' | 'in_stock' | 'low' | 'mercedes';
-type SortField = 'updated' | 'sku' | 'name' | 'supplier' | 'shelf' | 'quantity';
+type SortField = 'updated' | 'sku' | 'name' | 'category' | 'supplier' | 'shelf' | 'quantity';
 
 export default function App() {
   const [items, setItems] = useState<Item[]>([]);
@@ -36,6 +59,7 @@ export default function App() {
   const [loading, setLoading] = useState(true);
 
   const [search, setSearch] = useState('');
+  const [familyFilter, setFamilyFilter] = useState('all');
   const [supplierFilter, setSupplierFilter] = useState('all');
   const [stockView, setStockView] = useState<StockView>('all');
   const [sortField, setSortField] = useState<SortField>('updated');
@@ -97,6 +121,24 @@ export default function App() {
     return { totalParts, totalUnits, inStock, lowOrOut, mercedes };
   }, [items, mercedesSupplierSet]);
 
+  const families = useMemo(() => {
+    const base = meta?.families && meta.families.length > 0 ? meta.families : DEFAULT_FAMILIES;
+    const set = new Set<string>(base);
+    for (const i of items) {
+      if (i.category) set.add(i.category);
+    }
+    return Array.from(set);
+  }, [meta, items]);
+
+  const familyCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const item of items) {
+      const fam = item.category || 'General';
+      counts[fam] = (counts[fam] || 0) + 1;
+    }
+    return counts;
+  }, [items]);
+
   const topSupplierChips = useMemo(() => {
     return suppliers.slice(0, 6);
   }, [suppliers]);
@@ -106,6 +148,9 @@ export default function App() {
     const qCompact = cleanCode(q);
 
     const list = items.filter((item) => {
+      if (familyFilter !== 'all') {
+        if ((item.category || 'General').toLowerCase() !== familyFilter.toLowerCase()) return false;
+      }
       if (supplierFilter !== 'all') {
         if ((item.supplier || '').toLowerCase() !== supplierFilter.toLowerCase()) return false;
       }
@@ -131,7 +176,7 @@ export default function App() {
         ) {
           return true;
         }
-        const hay = `${item.name} ${item.sku} ${item.barcode} ${item.supplier} ${item.shelf} ${item.notes}`.toLowerCase();
+        const hay = `${item.name} ${item.sku} ${item.barcode} ${item.category} ${item.supplier} ${item.shelf} ${item.notes}`.toLowerCase();
         return q
           .split(/\s+/)
           .filter(Boolean)
@@ -145,6 +190,7 @@ export default function App() {
       if (sortField === 'quantity') cmp = a.quantity - b.quantity;
       else if (sortField === 'sku') cmp = (a.sku || '').localeCompare(b.sku || '');
       else if (sortField === 'name') cmp = a.name.localeCompare(b.name);
+      else if (sortField === 'category') cmp = (a.category || '').localeCompare(b.category || '');
       else if (sortField === 'supplier') cmp = (a.supplier || '').localeCompare(b.supplier || '');
       else if (sortField === 'shelf') cmp = (a.shelf || '').localeCompare(b.shelf || '');
       else cmp = (a.updated_at || '').localeCompare(b.updated_at || '');
@@ -152,7 +198,7 @@ export default function App() {
     });
 
     return list;
-  }, [items, search, supplierFilter, stockView, sortField, sortDir, mercedesSupplierSet]);
+  }, [items, search, familyFilter, supplierFilter, stockView, sortField, sortDir, mercedesSupplierSet]);
 
   const hasSampleItems = useMemo(() => items.some((i) => i.is_sample === 1), [items]);
 
@@ -188,12 +234,13 @@ export default function App() {
   }
 
   function handleExportCsv() {
-    const headers = ['Reference', 'Product Name', 'Supplier', 'Shelf', 'Quantity', 'Min Stock', 'Unit', 'Notes'];
+    const headers = ['Reference', 'Product Name', 'Family', 'Supplier', 'Shelf', 'Quantity', 'Min Stock', 'Unit', 'Notes'];
     const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const rows = filteredItems.map((i) =>
       [
         esc(i.sku),
         esc(i.name),
+        esc(i.category || 'General'),
         esc(i.supplier),
         esc(i.shelf),
         i.quantity,
@@ -403,9 +450,58 @@ export default function App() {
             </select>
           </div>
 
-          {/* 1-Click Supplier Chips */}
+          {/* 1-Click Family Filter Pills */}
           <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-            <span className="text-[11px] font-medium text-slate-400 mr-1 shrink-0">Suppliers:</span>
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mr-1 shrink-0">
+              Family:
+            </span>
+            <button
+              type="button"
+              onClick={() => setFamilyFilter('all')}
+              className={`px-2.5 py-1 rounded-md text-xs font-medium shrink-0 transition-colors cursor-pointer ${
+                familyFilter === 'all'
+                  ? 'bg-slate-900 text-white'
+                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+              }`}
+            >
+              All ({items.length})
+            </button>
+            {families
+              .filter((f) => (familyCounts[f] || 0) > 0 || DEFAULT_FAMILIES.slice(0, 7).includes(f))
+              .map((fam) => {
+                const active = familyFilter.toLowerCase() === fam.toLowerCase();
+                const count = familyCounts[fam] || 0;
+                return (
+                  <button
+                    key={fam}
+                    type="button"
+                    onClick={() => setFamilyFilter(active ? 'all' : fam)}
+                    className={`px-2.5 py-1 rounded-md text-xs font-medium shrink-0 transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-blue-600 text-white'
+                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                    }`}
+                  >
+                    {fam}
+                    {count > 0 && (
+                      <span
+                        className={`ml-1.5 mono text-[10px] ${
+                          active ? 'text-blue-100' : 'text-slate-400'
+                        }`}
+                      >
+                        {count}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+          </div>
+
+          {/* 1-Click Supplier Chips */}
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 border-t border-slate-100 pt-2.5">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mr-1 shrink-0">
+              Supplier:
+            </span>
             <button
               type="button"
               onClick={() => setSupplierFilter('all')}
@@ -496,11 +592,12 @@ export default function App() {
               <p className="text-xs text-slate-500">
                 Try clearing filters, or click <strong>Scan Code</strong> to add parts directly from a box.
               </p>
-              {(search || supplierFilter !== 'all' || stockView !== 'all') && (
+              {(search || familyFilter !== 'all' || supplierFilter !== 'all' || stockView !== 'all') && (
                 <button
                   type="button"
                   onClick={() => {
                     setSearch('');
+                    setFamilyFilter('all');
                     setSupplierFilter('all');
                     setStockView('all');
                   }}
@@ -533,6 +630,15 @@ export default function App() {
                           className="inline-flex items-center gap-1 hover:text-slate-900 cursor-pointer"
                         >
                           Product Name <ArrowUpDown className="h-3 w-3" />
+                        </button>
+                      </th>
+                      <th className="px-4 py-3">
+                        <button
+                          type="button"
+                          onClick={() => toggleSort('category')}
+                          className="inline-flex items-center gap-1 hover:text-slate-900 cursor-pointer"
+                        >
+                          Family <ArrowUpDown className="h-3 w-3" />
                         </button>
                       </th>
                       <th className="px-4 py-3">
@@ -591,6 +697,19 @@ export default function App() {
                                 {item.notes}
                               </div>
                             )}
+                          </td>
+
+                          <td className="px-4 py-3 whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => setFamilyFilter(item.category || 'General')}
+                              className={`inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold border cursor-pointer ${
+                                FAMILY_STYLES[item.category || ''] ||
+                                'bg-slate-100 text-slate-700 border-slate-200'
+                              }`}
+                            >
+                              {item.category || 'General'}
+                            </button>
                           </td>
 
                           <td className="px-4 py-3 whitespace-nowrap">
@@ -692,6 +811,14 @@ export default function App() {
                         <div className="min-w-0">
                           <div className="font-semibold text-sm text-slate-900">{item.name}</div>
                           <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                            <span
+                              className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${
+                                FAMILY_STYLES[item.category || ''] ||
+                                'bg-slate-100 text-slate-700 border-slate-200'
+                              }`}
+                            >
+                              {item.category || 'General'}
+                            </span>
                             {item.sku && (
                               <span className="mono text-[11px] text-slate-700 bg-slate-100 px-1.5 py-0.5 rounded">
                                 {item.sku}
@@ -801,6 +928,7 @@ export default function App() {
         open={formOpen}
         item={editingItem}
         initialName={prefillName}
+        families={families}
         suppliers={suppliers}
         onClose={() => {
           setFormOpen(false);
@@ -817,6 +945,7 @@ export default function App() {
       <ScanModal
         open={scanOpen}
         meta={meta}
+        families={families}
         suppliers={suppliers}
         onClose={() => setScanOpen(false)}
         onSaved={loadData}

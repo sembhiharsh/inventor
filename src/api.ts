@@ -43,6 +43,7 @@ export const api = {
   deleteItem: (id: number) =>
     apiFetch<{ ok: boolean }>(`/api/items/${id}`, { method: 'DELETE' }),
   clearSample: () => apiFetch<{ ok: boolean }>('/api/clear-sample', { method: 'POST' }),
+  loadBasics: () => apiFetch<{ ok: boolean }>('/api/load-basics', { method: 'POST' }),
 
   lookupBarcode: (code: string) =>
     apiFetch<ScanResult>(`/api/barcode/lookup?code=${encodeURIComponent(code)}`),

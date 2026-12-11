@@ -12,6 +12,7 @@ export interface Item {
   name: string;
   sku: string;
   barcode: string;
+  category: string;
   shelf: string;
   supplier: string;
   quantity: number;
@@ -28,6 +29,7 @@ export interface MetaInfo {
   networkUrls: string[];
   aiConfigured: boolean;
   aiProvider: string | null;
+  families?: string[];
 }
 
 export interface ScanResult {
@@ -39,6 +41,7 @@ export interface ScanResult {
   compactCode: string;
   isMercedes: boolean;
   product_name: string;
+  category?: string;
   supplier: string;
   quantity?: number;
   notes?: string;

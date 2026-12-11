@@ -7,6 +7,7 @@ interface ItemFormProps {
   open: boolean;
   item: Item | null;
   initialName?: string;
+  families: string[];
   suppliers: Supplier[];
   onClose: () => void;
   onSaved: () => Promise<void>;
@@ -17,6 +18,7 @@ export function ItemForm({
   open,
   item,
   initialName = '',
+  families,
   suppliers,
   onClose,
   onSaved,
@@ -24,6 +26,7 @@ export function ItemForm({
 }: ItemFormProps) {
   const [sku, setSku] = useState('');
   const [name, setName] = useState('');
+  const [category, setCategory] = useState('Filters');
   const [supplier, setSupplier] = useState('MB Motors S.A');
   const [shelf, setShelf] = useState('');
   const [quantity, setQuantity] = useState('1');
@@ -39,6 +42,7 @@ export function ItemForm({
     if (item) {
       setSku(item.sku || '');
       setName(item.name || '');
+      setCategory(item.category || 'General');
       setSupplier(item.supplier || '');
       setShelf(item.shelf || '');
       setQuantity(String(item.quantity));
@@ -48,6 +52,7 @@ export function ItemForm({
     } else {
       setSku('');
       setName(initialName);
+      setCategory('Filters');
       setSupplier('MB Motors S.A');
       setShelf('');
       setQuantity('1');
@@ -91,6 +96,7 @@ export function ItemForm({
         sku: sku.trim(),
         barcode: sku.trim(),
         name: name.trim(),
+        category: category.trim() || 'General',
         supplier: supplier.trim(),
         shelf: shelf.trim().toUpperCase(),
         quantity: Number(quantity) || 0,
@@ -204,21 +210,38 @@ export function ItemForm({
             />
           </div>
 
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">Supplier</label>
-            <select
-              value={supplier}
-              onChange={(e) => setSupplier(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:border-blue-600"
-            >
-              <option value="">-- Select Supplier --</option>
-              {suppliers.map((s) => (
-                <option key={s.id} value={s.name}>
-                  {s.is_mercedes ? '★ ' : ''}
-                  {s.name}
-                </option>
-              ))}
-            </select>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Family</label>
+              <select
+                value={category}
+                onChange={(e) => setCategory(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:border-blue-600"
+              >
+                {families.map((fam) => (
+                  <option key={fam} value={fam}>
+                    {fam}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Supplier</label>
+              <select
+                value={supplier}
+                onChange={(e) => setSupplier(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:border-blue-600"
+              >
+                <option value="">-- Select Supplier --</option>
+                {suppliers.map((s) => (
+                  <option key={s.id} value={s.name}>
+                    {s.is_mercedes ? '★ ' : ''}
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
 
           <div className="grid grid-cols-3 gap-3">
