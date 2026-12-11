@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { X, Building2, Sparkles, Plus, Trash2 } from 'lucide-react';
 import type { MetaInfo, Supplier } from '../types';
 import { api } from '../api';
 
@@ -65,7 +66,7 @@ export function SuppliersModal({
       await onChanged();
       setKeyMsg(
         res.aiConfigured
-          ? `Saved! AI Label Scanner is now active (${res.aiProvider}).`
+          ? `Saved! AI Photo Label Scanner is now active (${res.aiProvider}).`
           : 'AI key cleared.'
       );
     } catch (error) {
@@ -76,25 +77,33 @@ export function SuppliersModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4 overflow-y-auto">
-      <div className="bg-white border border-gray-300 rounded-md w-full max-w-2xl shadow-lg my-auto max-h-[90vh] flex flex-col">
-        <div className="px-4 py-3 border-b border-gray-200 flex items-center justify-between">
-          <h2 className="font-semibold text-base text-gray-900">
-            Suppliers & AI Scanner Setup
-          </h2>
+    <div className="fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-[1px] flex items-center justify-center p-4 overflow-y-auto">
+      <div className="bg-white border border-slate-200 rounded-xl w-full max-w-2xl shadow-xl my-auto max-h-[90vh] flex flex-col overflow-hidden">
+        <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between shrink-0">
+          <div className="flex items-center gap-2.5">
+            <div className="h-8 w-8 rounded-lg bg-slate-100 text-slate-700 flex items-center justify-center">
+              <Building2 className="h-4 w-4" />
+            </div>
+            <div>
+              <h2 className="font-semibold text-base text-slate-900">Suppliers & AI Scanner</h2>
+              <p className="text-xs text-slate-500">
+                Manage all workshop suppliers in one place and configure AI label reading.
+              </p>
+            </div>
+          </div>
           <button
             type="button"
             onClick={onClose}
-            className="text-gray-500 hover:text-gray-800 text-sm px-2 py-1 cursor-pointer"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
           >
-            Close
+            <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="p-4 space-y-5 overflow-y-auto">
+        <div className="p-5 space-y-5 overflow-y-auto">
           {/* Add Supplier */}
-          <form onSubmit={handleAddSupplier} className="space-y-2">
-            <div className="text-xs font-semibold text-gray-700 uppercase">
+          <form onSubmit={handleAddSupplier} className="space-y-2.5">
+            <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">
               All Suppliers ({suppliers.length})
             </div>
             <div className="flex flex-col sm:flex-row gap-2">
@@ -102,17 +111,17 @@ export function SuppliersModal({
                 type="text"
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
-                placeholder="New supplier name (e.g. AutoParts SL)"
-                className="flex-1 border border-gray-300 rounded px-2.5 py-1.5 text-sm"
+                placeholder="Add new supplier name..."
+                className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:border-blue-600"
               />
               <input
                 type="text"
                 value={newCode}
                 onChange={(e) => setNewCode(e.target.value)}
                 placeholder="Code"
-                className="w-24 border border-gray-300 rounded px-2.5 py-1.5 text-sm"
+                className="w-24 rounded-lg border border-slate-300 px-3 py-2 text-sm mono focus:outline-none focus:border-blue-600"
               />
-              <label className="inline-flex items-center gap-1.5 text-xs text-gray-700 px-1">
+              <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 px-1.5">
                 <input
                   type="checkbox"
                   checked={isMercedes}
@@ -122,58 +131,61 @@ export function SuppliersModal({
               </label>
               <button
                 type="submit"
-                className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded text-sm font-medium cursor-pointer"
+                className="inline-flex items-center justify-center gap-1 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-sm font-medium cursor-pointer"
               >
-                Add
+                <Plus className="h-4 w-4" /> Add
               </button>
             </div>
-            {err && <p className="text-xs text-red-600">{err}</p>}
+            {err && <p className="text-xs text-rose-600">{err}</p>}
           </form>
 
-          {/* Suppliers Table */}
-          <div className="border border-gray-200 rounded max-h-60 overflow-y-auto">
+          {/* Suppliers List */}
+          <div className="border border-slate-200 rounded-xl max-h-60 overflow-y-auto">
             <table className="w-full text-sm text-left">
-              <thead className="bg-gray-50 border-b border-gray-200 text-xs text-gray-600 sticky top-0">
+              <thead className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500 sticky top-0">
                 <tr>
-                  <th className="px-3 py-2">Supplier Name</th>
-                  <th className="px-3 py-2">Code</th>
-                  <th className="px-3 py-2 text-right">Items</th>
-                  <th className="px-3 py-2 text-right">Actions</th>
+                  <th className="px-3.5 py-2.5">Supplier Name</th>
+                  <th className="px-3.5 py-2.5">Code</th>
+                  <th className="px-3.5 py-2.5 text-right">Parts</th>
+                  <th className="px-3.5 py-2.5 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-100">
+              <tbody className="divide-y divide-slate-100">
                 {suppliers.map((s) => (
-                  <tr key={s.id} className="hover:bg-gray-50">
-                    <td className="px-3 py-2 font-medium text-gray-900">
+                  <tr key={s.id} className="hover:bg-slate-50">
+                    <td className="px-3.5 py-2.5 font-medium text-slate-900">
                       {s.name}
                       {s.is_mercedes ? (
-                        <span className="ml-2 text-[11px] bg-gray-200 text-gray-800 px-1.5 py-0.5 rounded">
+                        <span className="ml-2 text-[10px] font-semibold bg-blue-50 text-blue-700 border border-blue-200 px-1.5 py-0.5 rounded">
                           Mercedes
                         </span>
                       ) : null}
                     </td>
-                    <td className="px-3 py-2 text-xs text-gray-500 font-mono">{s.code || '-'}</td>
-                    <td className="px-3 py-2 text-right text-xs font-mono">
+                    <td className="px-3.5 py-2.5 text-xs text-slate-500 mono">{s.code || '—'}</td>
+                    <td className="px-3.5 py-2.5 text-right text-xs mono font-semibold text-slate-700">
                       {s.item_count ?? 0}
                     </td>
-                    <td className="px-3 py-2 text-right space-x-2 text-xs">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onSelectSupplier(s.name);
-                          onClose();
-                        }}
-                        className="text-blue-700 hover:underline cursor-pointer"
-                      >
-                        Filter
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDelete(s)}
-                        className="text-red-600 hover:underline cursor-pointer"
-                      >
-                        Delete
-                      </button>
+                    <td className="px-3.5 py-2.5 text-right">
+                      <div className="inline-flex items-center gap-2 text-xs">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onSelectSupplier(s.name);
+                            onClose();
+                          }}
+                          className="text-blue-700 hover:underline font-medium cursor-pointer"
+                        >
+                          View parts
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDelete(s)}
+                          title="Delete supplier"
+                          className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -181,34 +193,35 @@ export function SuppliersModal({
             </table>
           </div>
 
-          {/* AI Label Reader Setup */}
-          <div className="border-t border-gray-200 pt-4 space-y-2">
-            <div className="flex items-center justify-between">
-              <div className="text-xs font-semibold text-gray-700 uppercase">
+          {/* AI Scanner Key */}
+          <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-700">
+                <Sparkles className="h-3.5 w-3.5 text-blue-600" />
                 AI Photo Label Scanner (Gemini API)
               </div>
               <span
-                className={`text-xs font-medium px-2 py-0.5 rounded ${
+                className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
                   meta?.aiConfigured
-                    ? 'bg-green-100 text-green-800'
-                    : 'bg-gray-100 text-gray-600'
+                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                    : 'bg-slate-200 text-slate-600'
                 }`}
               >
                 {meta?.aiConfigured ? `Active (${meta.aiProvider})` : 'Not configured'}
               </span>
             </div>
-            <p className="text-xs text-gray-600">
-              Paste a free Google Gemini API key (from{' '}
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Paste a free Google Gemini API key from{' '}
               <a
                 href="https://aistudio.google.com/apikey"
                 target="_blank"
                 rel="noreferrer"
-                className="text-blue-700 underline"
+                className="text-blue-700 font-medium underline"
               >
                 aistudio.google.com/apikey
-              </a>
-              ) so taking a photo of any Mercedes box or bag automatically reads the OEM reference
-              and part name. Saved only on this PC.
+              </a>{' '}
+              so taking a photo of any Mercedes label automatically reads the OEM reference and part
+              name. Stored only locally on this PC.
             </p>
             <form onSubmit={handleSaveAiKey} className="flex gap-2">
               <input
@@ -216,17 +229,17 @@ export function SuppliersModal({
                 value={geminiKey}
                 onChange={(e) => setGeminiKey(e.target.value)}
                 placeholder="Paste Gemini API key (AIza...)"
-                className="flex-1 border border-gray-300 rounded px-2.5 py-1.5 text-sm font-mono"
+                className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm mono focus:outline-none focus:border-blue-600"
               />
               <button
                 type="submit"
                 disabled={savingKey}
-                className="px-3.5 py-1.5 bg-gray-800 hover:bg-gray-900 text-white rounded text-sm font-medium cursor-pointer"
+                className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-medium cursor-pointer"
               >
                 {savingKey ? 'Saving...' : 'Save Key'}
               </button>
             </form>
-            {keyMsg && <p className="text-xs text-green-700">{keyMsg}</p>}
+            {keyMsg && <p className="text-xs font-medium text-emerald-700">{keyMsg}</p>}
           </div>
         </div>
       </div>
