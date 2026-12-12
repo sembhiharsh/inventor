@@ -1,7 +1,7 @@
 @echo off
-title ShopVault - Workshop Inventory Manager
+title Fyloxa — Workshop Inventory
 cd /d "%~dp0"
-echo Starting ShopVault Workshop Inventory Manager...
+echo Starting Fyloxa Workshop Inventory...
 echo Keep this window open while using the app.
 echo.
 start "" "http://localhost:3000"

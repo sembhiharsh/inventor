@@ -847,9 +847,9 @@ if (fs.existsSync(distDir)) {
 const PORT = Number(process.env.PORT) || 3000;
 app.listen(PORT, '0.0.0.0', () => {
   console.log('');
-  console.log(`Workshop Inventory running at http://localhost:${PORT}`);
+  console.log(`Fyloxa Inventory running at http://localhost:${PORT}`);
   for (const ip of getLocalIPs()) {
-    console.log(`Phone / Wi-Fi URL:            http://${ip}:${PORT}`);
+    console.log(`Phone / Wi-Fi URL:          http://${ip}:${PORT}`);
   }
   console.log('');
 });

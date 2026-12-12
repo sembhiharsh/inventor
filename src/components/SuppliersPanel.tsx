@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Plus, Trash2, Sparkles } from 'lucide-react';
+import { Plus, Trash2, Sparkles, Building2 } from 'lucide-react';
 import type { MetaInfo, Supplier } from '../types';
 import { api } from '../api';
 import { STRINGS, type Lang } from '../i18n';
@@ -74,7 +74,7 @@ export function SuppliersPanel({
       await onChanged();
       setKeyMsg(
         res.aiConfigured
-          ? `OK — AI + Internet Search active (${res.aiProvider}).`
+          ? `Saved! AI + Internet Search active (${res.aiProvider}).`
           : 'AI settings updated.'
       );
     } catch (error) {
@@ -85,98 +85,96 @@ export function SuppliersPanel({
   }
 
   return (
-    <div className="space-y-3">
-      {/* Section 1: Suppliers Management */}
-      <div className="erp-section-bar">
-        {t.allSuppliers} ({suppliers.length})
-      </div>
+    <div className="max-w-4xl mx-auto space-y-6">
+      {/* Suppliers Card */}
+      <div className="bg-white border border-zinc-200 rounded-2xl p-5 sm:p-6 shadow-xs space-y-4">
+        <div className="flex items-center gap-2.5">
+          <div className="h-9 w-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
+            <Building2 className="h-4 w-4" />
+          </div>
+          <div>
+            <h2 className="text-base font-bold text-zinc-900">
+              {t.allSuppliers} ({suppliers.length})
+            </h2>
+            <p className="text-xs text-zinc-500">{t.suppliersSubtitle}</p>
+          </div>
+        </div>
 
-      <div className="px-3 space-y-2.5">
-        <form onSubmit={handleAddSupplier} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
-          <div className="sm:col-span-6">
-            <label className="erp-label">{t.colSupplier}</label>
+        <form onSubmit={handleAddSupplier} className="flex flex-col sm:flex-row gap-2">
+          <input
+            type="text"
+            value={newName}
+            onChange={(e) => setNewName(e.target.value)}
+            placeholder={t.newSupplierPlaceholder}
+            className="flex-1 rounded-xl border border-zinc-300 px-3.5 py-2 text-sm focus:outline-none focus:border-blue-600"
+          />
+          <input
+            type="text"
+            value={newCode}
+            onChange={(e) => setNewCode(e.target.value)}
+            placeholder={t.codePlaceholder}
+            className="w-24 rounded-xl border border-zinc-300 px-3 py-2 text-sm mono focus:outline-none focus:border-blue-600"
+          />
+          <label className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-700 px-2">
             <input
-              type="text"
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              placeholder={t.newSupplierPlaceholder}
-              className="erp-input"
+              type="checkbox"
+              checked={isMercedes}
+              onChange={(e) => setIsMercedes(e.target.checked)}
             />
-          </div>
-          <div className="sm:col-span-2">
-            <label className="erp-label">{t.codePlaceholder}</label>
-            <input
-              type="text"
-              value={newCode}
-              onChange={(e) => setNewCode(e.target.value)}
-              placeholder="Ej. 2"
-              className="erp-input mono"
-            />
-          </div>
-          <div className="sm:col-span-2 flex items-center h-[27px]">
-            <label className="inline-flex items-center gap-1.5 text-xs font-medium cursor-pointer">
-              <input
-                type="checkbox"
-                checked={isMercedes}
-                onChange={(e) => setIsMercedes(e.target.checked)}
-              />
-              Mercedes OEM
-            </label>
-          </div>
-          <div className="sm:col-span-2">
-            <button
-              type="submit"
-              className="erp-toolbar-btn erp-toolbar-btn-primary w-full justify-center !h-[27px]"
-            >
-              <Plus className="h-3.5 w-3.5" /> {t.addBtn}
-            </button>
-          </div>
+            Mercedes OEM
+          </label>
+          <button
+            type="submit"
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold cursor-pointer"
+          >
+            <Plus className="h-4 w-4" /> {t.addBtn}
+          </button>
         </form>
-        {err && <p className="text-xs text-red-700 font-semibold">{err}</p>}
+        {err && <p className="text-xs text-rose-600 font-medium">{err}</p>}
 
-        <div className="bg-white border border-[#8ca7c7] max-h-64 overflow-y-auto">
-          <table className="w-full text-xs text-left border-collapse">
-            <thead className="bg-[#dce7f4] border-b border-[#8ca7c7] text-[#1a2b3c] sticky top-0">
+        <div className="border border-zinc-200 rounded-xl overflow-hidden max-h-80 overflow-y-auto">
+          <table className="w-full text-sm text-left">
+            <thead className="bg-zinc-50 border-b border-zinc-200 text-xs font-semibold text-zinc-500 sticky top-0">
               <tr>
-                <th className="px-2.5 py-1.5 border-r border-[#b8cbe0]">{t.codePlaceholder}</th>
-                <th className="px-2.5 py-1.5 border-r border-[#b8cbe0]">{t.colSupplier}</th>
-                <th className="px-2.5 py-1.5 border-r border-[#b8cbe0] text-right">{t.parts}</th>
-                <th className="px-2.5 py-1.5 text-right">{t.colActions}</th>
+                <th className="px-4 py-2.5">{t.colSupplier}</th>
+                <th className="px-4 py-2.5">{t.codePlaceholder}</th>
+                <th className="px-4 py-2.5 text-right">{t.parts}</th>
+                <th className="px-4 py-2.5 text-right">{t.colActions}</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-200">
+            <tbody className="divide-y divide-zinc-100">
               {suppliers.map((s) => (
-                <tr key={s.id} className="hover:bg-blue-50">
-                  <td className="px-2.5 py-1.5 mono text-slate-600 border-r border-slate-100">
-                    {s.code || '—'}
-                  </td>
-                  <td className="px-2.5 py-1.5 font-semibold text-slate-900 border-r border-slate-100">
+                <tr key={s.id} className="hover:bg-zinc-50">
+                  <td className="px-4 py-2.5 font-medium text-zinc-900">
                     {s.name}
                     {s.is_mercedes ? (
-                      <span className="ml-2 text-[10px] bg-blue-100 text-blue-800 border border-blue-300 px-1.5 py-0.5 rounded-xs">
+                      <span className="ml-2 text-[10px] font-semibold bg-blue-50 text-blue-700 border border-blue-200 px-1.5 py-0.5 rounded-full">
                         Mercedes OEM
                       </span>
                     ) : null}
                   </td>
-                  <td className="px-2.5 py-1.5 text-right mono font-bold border-r border-slate-100">
+                  <td className="px-4 py-2.5 text-xs mono text-zinc-500">{s.code || '—'}</td>
+                  <td className="px-4 py-2.5 text-right text-xs mono font-semibold text-zinc-700">
                     {s.item_count ?? 0}
                   </td>
-                  <td className="px-2.5 py-1.5 text-right space-x-2">
-                    <button
-                      type="button"
-                      onClick={() => onSelectSupplier(s.name)}
-                      className="text-blue-700 hover:underline font-semibold cursor-pointer"
-                    >
-                      {t.viewParts}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDelete(s)}
-                      className="text-red-600 hover:text-red-800 inline-flex items-center cursor-pointer"
-                      title="Delete"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+                  <td className="px-4 py-2.5 text-right">
+                    <div className="inline-flex items-center gap-2.5 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => onSelectSupplier(s.name)}
+                        className="text-blue-600 hover:underline font-semibold cursor-pointer"
+                      >
+                        {t.viewParts}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDelete(s)}
+                        className="p-1 text-zinc-400 hover:text-rose-600 cursor-pointer"
+                        title="Delete"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -185,67 +183,82 @@ export function SuppliersPanel({
         </div>
       </div>
 
-      {/* Section 2: AI Scanner Keys */}
-      <div className="erp-section-bar flex items-center justify-between">
-        <span className="inline-flex items-center gap-1.5">
-          <Sparkles className="h-3.5 w-3.5" /> AI Scanner + Internet Search (Gemini / Grok)
-        </span>
-        <span className="text-[11px] bg-white/20 px-2 py-0.5 rounded-xs">
-          {meta?.aiConfigured ? `${t.active}: ${meta.aiProvider}` : t.notConfigured}
-        </span>
-      </div>
+      {/* AI Scanner Settings Card */}
+      <div className="bg-white border border-zinc-200 rounded-2xl p-5 sm:p-6 shadow-xs space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="inline-flex items-center gap-2 text-sm font-bold text-zinc-900">
+            <Sparkles className="h-4 w-4 text-blue-600" />
+            AI Scanner + Internet Cross-Ref Lookup (Gemini / Grok)
+          </div>
+          <span
+            className={`text-xs font-semibold px-2.5 py-0.5 rounded-full ${
+              meta?.aiConfigured
+                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                : 'bg-zinc-100 text-zinc-600'
+            }`}
+          >
+            {meta?.aiConfigured ? `${t.active}: ${meta.aiProvider}` : t.notConfigured}
+          </span>
+        </div>
 
-      <form onSubmit={handleSaveAiKey} className="px-3 pb-4 space-y-2.5">
-        <p className="text-xs text-slate-800">{t.aiHelpText}</p>
-        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
-          <div className="sm:col-span-4">
-            <label className="erp-label">
-              Google Gemini API Key {meta?.hasGeminiKey ? '(Guardada ✓)' : ''}
-            </label>
-            <input
-              type="password"
-              value={geminiKey}
-              onChange={(e) => setGeminiKey(e.target.value)}
-              placeholder={meta?.hasGeminiKey ? '•••••••• (saved)' : 'AIza... / AQ....'}
-              className="erp-input mono"
-            />
+        <p className="text-xs text-zinc-600 leading-relaxed">{t.aiHelpText}</p>
+
+        <form onSubmit={handleSaveAiKey} className="space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="flex items-center justify-between text-xs font-semibold text-zinc-700 mb-1">
+                <span>Google Gemini API Key</span>
+                {meta?.hasGeminiKey && <span className="text-emerald-600">Saved</span>}
+              </label>
+              <input
+                type="password"
+                value={geminiKey}
+                onChange={(e) => setGeminiKey(e.target.value)}
+                placeholder={meta?.hasGeminiKey ? '•••••••• (saved)' : 'AIza... / AQ....'}
+                className="w-full rounded-xl border border-zinc-300 px-3 py-2 text-xs mono focus:outline-none focus:border-blue-600"
+              />
+            </div>
+
+            <div>
+              <label className="flex items-center justify-between text-xs font-semibold text-zinc-700 mb-1">
+                <span>xAI Grok API Key</span>
+                {meta?.hasGrokKey && <span className="text-emerald-600">Saved</span>}
+              </label>
+              <input
+                type="password"
+                value={grokKey}
+                onChange={(e) => setGrokKey(e.target.value)}
+                placeholder={meta?.hasGrokKey ? '•••••••• (saved)' : 'xai-...'}
+                className="w-full rounded-xl border border-zinc-300 px-3 py-2 text-xs mono focus:outline-none focus:border-blue-600"
+              />
+            </div>
           </div>
-          <div className="sm:col-span-4">
-            <label className="erp-label">
-              xAI Grok API Key {meta?.hasGrokKey ? '(Guardada ✓)' : ''}
-            </label>
-            <input
-              type="password"
-              value={grokKey}
-              onChange={(e) => setGrokKey(e.target.value)}
-              placeholder={meta?.hasGrokKey ? '•••••••• (saved)' : 'xai-...'}
-              className="erp-input mono"
-            />
-          </div>
-          <div className="sm:col-span-2">
-            <label className="erp-label">Motor IA</label>
-            <select
-              value={preferredAi}
-              onChange={(e) => setPreferredAi(e.target.value as 'auto' | 'gemini' | 'grok')}
-              className="erp-input"
-            >
-              <option value="auto">Auto</option>
-              <option value="gemini">Gemini</option>
-              <option value="grok">Grok</option>
-            </select>
-          </div>
-          <div className="sm:col-span-2">
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs text-zinc-600">
+              <span>Preferred AI:</span>
+              <select
+                value={preferredAi}
+                onChange={(e) => setPreferredAi(e.target.value as 'auto' | 'gemini' | 'grok')}
+                className="rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs font-medium text-zinc-800"
+              >
+                <option value="auto">Auto (Gemini first)</option>
+                <option value="gemini">Gemini</option>
+                <option value="grok">Grok (xAI)</option>
+              </select>
+            </div>
+
             <button
               type="submit"
               disabled={savingKey}
-              className="erp-toolbar-btn erp-toolbar-btn-primary w-full justify-center !h-[27px]"
+              className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold cursor-pointer"
             >
               {savingKey ? t.saving : t.saveKey}
             </button>
           </div>
-        </div>
-        {keyMsg && <p className="text-xs font-semibold text-green-800">{keyMsg}</p>}
-      </form>
+        </form>
+        {keyMsg && <p className="text-xs font-semibold text-emerald-700">{keyMsg}</p>}
+      </div>
     </div>
   );
 }

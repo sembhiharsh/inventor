@@ -1,120 +1,19 @@
 @import "tailwindcss";
 
 @layer base {
-  html,
+  html {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
   body {
-    margin: 0;
-    padding: 0;
-    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-    background-color: #dce6f2;
-    color: #1a2433;
-    font-size: 13px;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    background-color: #fafafa;
+    color: #18181b;
   }
 
   .mono {
-    font-family: Consolas, 'JetBrains Mono', ui-monospace, monospace;
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     font-variant-numeric: tabular-nums;
   }
-}
-
-/* Classic Spanish Workshop ERP Input Style */
-.erp-input {
-  background: #ffffff;
-  border: 1px solid #9db4ce;
-  border-radius: 2px;
-  padding: 3px 6px;
-  font-size: 12.5px;
-  color: #111827;
-  height: 27px;
-  width: 100%;
-  outline: none;
-}
-
-.erp-input:focus {
-  border-color: #1b75d0;
-  box-shadow: 0 0 0 1px #1b75d0;
-}
-
-.erp-input-required {
-  border-color: #e57373;
-}
-
-.erp-input-required:focus {
-  border-color: #d32f2f;
-  box-shadow: 0 0 0 1px #ef9a9a;
-}
-
-.erp-label {
-  display: block;
-  font-size: 11px;
-  font-weight: 500;
-  color: #1d2b3a;
-  margin-bottom: 2px;
-  line-height: 1.2;
-}
-
-.erp-section-bar {
-  background: linear-gradient(180deg, #1e82e0 0%, #1565c0 100%);
-  color: #ffffff;
-  font-size: 12px;
-  font-weight: 600;
-  padding: 4px 10px;
-  letter-spacing: 0.01em;
-}
-
-.erp-toolbar-btn {
-  background: linear-gradient(180deg, #f3f6fa 0%, #d5e0ec 100%);
-  border: 1px solid #6b8eb8;
-  border-radius: 2px;
-  color: #152538;
-  font-size: 11.5px;
-  font-weight: 600;
-  padding: 3px 11px;
-  height: 25px;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  cursor: pointer;
-}
-
-.erp-toolbar-btn:hover:not(:disabled) {
-  background: linear-gradient(180deg, #ffffff 0%, #e1ebf6 100%);
-  border-color: #1b75d0;
-}
-
-.erp-toolbar-btn:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
-.erp-toolbar-btn-primary {
-  background: linear-gradient(180deg, #2b8be6 0%, #1464b8 100%);
-  border: 1px solid #0e4a8a;
-  color: #ffffff;
-}
-
-.erp-toolbar-btn-primary:hover:not(:disabled) {
-  background: linear-gradient(180deg, #3c98ee 0%, #1b75d0 100%);
-}
-
-.erp-nav-btn {
-  background: linear-gradient(180deg, #2b7bd0 0%, #175aa3 100%);
-  border: 1px solid #0e447d;
-  border-radius: 2px;
-  color: #ffffff;
-  width: 26px;
-  height: 25px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-}
-
-.erp-nav-btn:hover:not(:disabled) {
-  background: linear-gradient(180deg, #3a8be0 0%, #1d6cc2 100%);
-}
-
-.erp-nav-btn:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
 }
