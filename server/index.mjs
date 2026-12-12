@@ -233,44 +233,66 @@ function getLangName(lang) {
 }
 
 async function callGemini({ geminiKey, prompt, imageBase64, mimeType, useGoogleSearch }) {
-  const url = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent';
   const parts = [{ text: prompt }];
   if (imageBase64) {
     const cleanBase64 = imageBase64.replace(/^data:[^;]+;base64,/, '');
     parts.push({ inline_data: { mime_type: mimeType || 'image/jpeg', data: cleanBase64 } });
   }
 
-  const body = {
-    contents: [{ parts }],
-    generationConfig: { temperature: 0.1 },
-  };
+  // Try grounded Google Search first if requested, then gracefully fall back to standard free-tier models
+  const attempts = useGoogleSearch
+    ? [
+        { model: 'gemini-2.5-flash', search: true },
+        { model: 'gemini-2.5-flash', search: false },
+        { model: 'gemini-2.5-flash-lite', search: false },
+      ]
+    : [
+        { model: 'gemini-2.5-flash', search: false },
+        { model: 'gemini-2.5-flash-lite', search: false },
+      ];
 
-  // Note: Gemini API does not allow responseMimeType together with google_search grounding
-  if (useGoogleSearch) {
-    body.tools = [{ google_search: {} }];
-  } else {
-    body.generationConfig.responseMimeType = 'application/json';
-  }
+  let lastError = null;
+  for (const attempt of attempts) {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${attempt.model}:generateContent`;
+    const body = {
+      contents: [{ parts }],
+      generationConfig: { temperature: 0.1 },
+    };
 
-  const resp = await fetch(url, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-goog-api-key': geminiKey,
-    },
-    body: JSON.stringify(body),
-  });
+    if (attempt.search) {
+      body.tools = [{ google_search: {} }];
+    } else {
+      body.generationConfig.responseMimeType = 'application/json';
+    }
 
-  if (!resp.ok) {
+    const resp = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': geminiKey,
+      },
+      body: JSON.stringify(body),
+    });
+
+    if (resp.ok) {
+      const data = await resp.json();
+      const text = data?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('\n') || '{}';
+      const parsed = extractJsonObject(text);
+      const searchedWeb = Boolean(data?.candidates?.[0]?.groundingMetadata?.webSearchQueries?.length);
+      return {
+        provider: searchedWeb ? 'Gemini + Google Search' : `Gemini (${attempt.model})`,
+        parsed,
+        searchedWeb,
+      };
+    }
+
     const errText = await resp.text();
-    throw new Error(`Gemini API (${resp.status}): ${errText.slice(0, 200)}`);
+    lastError = new Error(`Gemini API (${resp.status}, ${attempt.model}): ${errText.slice(0, 200)}`);
+    // Fall back on 429 (quota on search grounding or model), 403, 404, 400
+    if (![400, 403, 404, 429].includes(resp.status)) break;
   }
 
-  const data = await resp.json();
-  const text = data?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('\n') || '{}';
-  const parsed = extractJsonObject(text);
-  const searchedWeb = Boolean(data?.candidates?.[0]?.groundingMetadata?.webSearchQueries?.length);
-  return { provider: searchedWeb ? 'Gemini + Google Search' : 'Gemini', parsed, searchedWeb };
+  throw lastError || new Error('Gemini API call failed.');
 }
 
 async function callGrok({ grokKey, prompt, imageBase64, mimeType }) {
