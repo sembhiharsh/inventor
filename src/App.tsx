@@ -1,31 +1,33 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Html5Qrcode } from 'html5-qrcode';
 import {
+  FileText,
   Search,
   ScanBarcode,
-  Plus,
   Building2,
-  Download,
-  Package,
-  CheckCircle2,
   AlertTriangle,
-  ArrowUpDown,
-  MapPin,
-  Pencil,
-  Trash2,
-  X,
-  Smartphone,
+  Download,
+  RefreshCw,
+  ChevronsLeft,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsRight,
+  Plus,
+  Camera,
   Sparkles,
+  Filter,
+  Droplets,
+  CircleDot,
+  Info,
+  Package,
 } from 'lucide-react';
 import { api } from './api';
 import type { Item, MetaInfo, Supplier } from './types';
 import { STRINGS, translateFamily, type Lang } from './i18n';
-import { ItemForm } from './components/ItemForm';
-import { ScanModal } from './components/ScanModal';
-import { SuppliersModal } from './components/SuppliersModal';
+import { ScanPanel } from './components/ScanPanel';
+import { SuppliersPanel } from './components/SuppliersPanel';
 
-function cleanCode(s: string) {
-  return (s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-}
+type ErpTab = 'form' | 'locate' | 'scan' | 'low' | 'suppliers';
 
 const DEFAULT_FAMILIES = [
   'Filters',
@@ -40,26 +42,47 @@ const DEFAULT_FAMILIES = [
   'General',
 ];
 
-const FAMILY_STYLES: Record<string, string> = {
-  Filters: 'bg-sky-50 text-sky-700 border-sky-200',
-  'Oils & Fluids': 'bg-amber-50 text-amber-800 border-amber-200',
-  Tires: 'bg-zinc-900 text-white border-zinc-800',
-  Brakes: 'bg-rose-50 text-rose-700 border-rose-200',
-  'Wipers & Service': 'bg-indigo-50 text-indigo-700 border-indigo-200',
-  'Clips & Fasteners': 'bg-slate-100 text-slate-700 border-slate-200',
-  'Electrical & Lighting': 'bg-yellow-50 text-yellow-800 border-yellow-200',
-  'Paint & Consumables': 'bg-purple-50 text-purple-700 border-purple-200',
-  'Mercedes OEM Parts': 'bg-blue-50 text-blue-700 border-blue-200',
-};
+function cleanCode(s: string) {
+  return (s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+}
 
-type StockView = 'all' | 'in_stock' | 'low' | 'mercedes';
-type SortField = 'updated' | 'sku' | 'name' | 'category' | 'supplier' | 'shelf' | 'quantity';
+function resizePhotoToBase64(file: File): Promise<{ base64: string; mimeType: string }> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Could not read photo.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Invalid image file.'));
+      img.onload = () => {
+        const maxSide = 1200;
+        let { width, height } = img;
+        if (width > maxSide || height > maxSide) {
+          if (width >= height) {
+            height = Math.round((height * maxSide) / width);
+            width = maxSide;
+          } else {
+            width = Math.round((width * maxSide) / height);
+            height = maxSide;
+          }
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return reject(new Error('Canvas error'));
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve({ base64: canvas.toDataURL('image/jpeg', 0.85), mimeType: 'image/jpeg' });
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
+}
 
 export default function App() {
   const [lang, setLang] = useState<Lang>(() => {
     const saved = localStorage.getItem('workshop_lang');
-    if (saved === 'es' || saved === 'ca' || saved === 'en') return saved;
-    return 'es';
+    return saved === 'es' || saved === 'ca' || saved === 'en' ? saved : 'es';
   });
   const t = STRINGS[lang];
 
@@ -68,29 +91,38 @@ export default function App() {
     localStorage.setItem('workshop_lang', next);
   }
 
+  const [activeTab, setActiveTab] = useState<ErpTab>('locate');
   const [items, setItems] = useState<Item[]>([]);
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [meta, setMeta] = useState<MetaInfo | null>(null);
   const [loading, setLoading] = useState(true);
 
+  // Locate Grid Filters
   const [search, setSearch] = useState('');
   const [familyFilter, setFamilyFilter] = useState('all');
   const [supplierFilter, setSupplierFilter] = useState('all');
-  const [stockView, setStockView] = useState<StockView>('all');
-  const [sortField, setSortField] = useState<SortField>('updated');
-  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
 
-  const [formOpen, setFormOpen] = useState(false);
-  const [editingItem, setEditingItem] = useState<Item | null>(null);
-  const [prefillName, setPrefillName] = useState('');
-  const [scanOpen, setScanOpen] = useState(false);
-  const [suppliersOpen, setSuppliersOpen] = useState(false);
+  // Active Record in "Formularios" tab (exact ERP record editor)
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [sku, setSku] = useState('');
+  const [barcode, setBarcode] = useState('');
+  const [name, setName] = useState('');
+  const [category, setCategory] = useState('Filters');
+  const [supplier, setSupplier] = useState('MB Motors S.A');
+  const [shelf, setShelf] = useState('');
+  const [quantity, setQuantity] = useState('1');
+  const [minQty, setMinQty] = useState('1');
+  const [unit, setUnit] = useState('pcs');
+  const [unitCost, setUnitCost] = useState('0');
+  const [aliases, setAliases] = useState('');
+  const [notes, setNotes] = useState('');
 
-  const [toast, setToast] = useState<string | null>(null);
+  const [formDuplicates, setFormDuplicates] = useState<Item[]>([]);
+  const [formBusy, setFormBusy] = useState(false);
+  const [statusBar, setStatusBar] = useState('');
 
   const notify = useCallback((msg: string) => {
-    setToast(msg);
-    setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 2600);
+    setStatusBar(msg);
   }, []);
 
   const loadData = useCallback(async () => {
@@ -109,32 +141,58 @@ export default function App() {
     loadData();
   }, [loadData]);
 
-  const mercedesSupplierSet = useMemo(() => {
-    const set = new Set<string>();
-    for (const s of suppliers) {
-      if (s.is_mercedes) set.add(s.name.toLowerCase());
-    }
-    return set;
-  }, [suppliers]);
+  function loadItemIntoForm(item: Item) {
+    setSelectedId(item.id);
+    setSku(item.sku || '');
+    setBarcode(item.barcode || item.sku || '');
+    setName(item.name || '');
+    setCategory(item.category || 'General');
+    setSupplier(item.supplier || '');
+    setShelf(item.shelf || '');
+    setQuantity(String(item.quantity));
+    setMinQty(String(item.min_quantity));
+    setUnit(item.unit || 'pcs');
+    setUnitCost(String(item.unit_cost || 0));
+    setAliases(item.aliases || '');
+    setNotes(item.notes || '');
+    setFormDuplicates([]);
+    setActiveTab('form');
+  }
 
-  const stats = useMemo(() => {
-    const totalParts = items.length;
-    const totalUnits = items.reduce((sum, i) => sum + (Number(i.quantity) || 0), 0);
-    const inStock = items.filter((i) => i.quantity > i.min_quantity).length;
-    const lowOrOut = items.filter((i) => i.quantity <= i.min_quantity).length;
-    const mercedes = items.filter((i) => {
-      const sup = (i.supplier || '').toLowerCase();
-      const ref = (i.sku || '').trim().toUpperCase();
-      return (
-        mercedesSupplierSet.has(sup) ||
-        sup.includes('mb motors') ||
-        sup.includes('stern') ||
-        /^A\s?\d{3}/.test(ref) ||
-        /^N\s?\d{6}/.test(ref)
-      );
-    }).length;
-    return { totalParts, totalUnits, inStock, lowOrOut, mercedes };
-  }, [items, mercedesSupplierSet]);
+  function clearForm() {
+    setSelectedId(null);
+    setSku('');
+    setBarcode('');
+    setName('');
+    setCategory('Filters');
+    setSupplier('MB Motors S.A');
+    setShelf('');
+    setQuantity('1');
+    setMinQty('1');
+    setUnit('pcs');
+    setUnitCost('0');
+    setAliases('');
+    setNotes('');
+    setFormDuplicates([]);
+    setActiveTab('form');
+    notify(lang === 'es' ? 'Formulario listo para nuevo artículo' : 'Ready for new item');
+  }
+
+  // Live duplicate check while typing in Formularios
+  useEffect(() => {
+    if (activeTab !== 'form') return;
+    if (sku.trim().length < 3 && name.trim().length < 3) {
+      setFormDuplicates([]);
+      return;
+    }
+    const timer = setTimeout(() => {
+      api
+        .checkDuplicate(name.trim(), sku.trim(), selectedId || undefined)
+        .then(setFormDuplicates)
+        .catch(() => {});
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [activeTab, sku, name, selectedId]);
 
   const families = useMemo(() => {
     const base = meta?.families && meta.families.length > 0 ? meta.families : DEFAULT_FAMILIES;
@@ -146,42 +204,26 @@ export default function App() {
   }, [meta, items]);
 
   const familyCounts = useMemo(() => {
-    const counts: Record<string, number> = {};
-    for (const item of items) {
-      const fam = item.category || 'General';
-      counts[fam] = (counts[fam] || 0) + 1;
+    const map: Record<string, number> = {};
+    for (const i of items) {
+      const f = i.category || 'General';
+      map[f] = (map[f] || 0) + 1;
     }
-    return counts;
+    return map;
   }, [items]);
-
-  const topSupplierChips = useMemo(() => {
-    return suppliers.slice(0, 6);
-  }, [suppliers]);
 
   const filteredItems = useMemo(() => {
     const q = search.trim().toLowerCase();
     const qCompact = cleanCode(q);
 
-    const list = items.filter((item) => {
-      if (familyFilter !== 'all') {
-        if ((item.category || 'General').toLowerCase() !== familyFilter.toLowerCase()) return false;
-      }
-      if (supplierFilter !== 'all') {
-        if ((item.supplier || '').toLowerCase() !== supplierFilter.toLowerCase()) return false;
-      }
-
-      if (stockView === 'in_stock' && item.quantity <= item.min_quantity) return false;
-      if (stockView === 'low' && item.quantity > item.min_quantity) return false;
-      if (stockView === 'mercedes') {
-        const sup = (item.supplier || '').toLowerCase();
-        const ref = (item.sku || '').trim().toUpperCase();
-        const isMb =
-          mercedesSupplierSet.has(sup) ||
-          sup.includes('mb motors') ||
-          sup.includes('stern') ||
-          /^A\s?\d{3}/.test(ref) ||
-          /^N\s?\d{6}/.test(ref);
-        if (!isMb) return false;
+    return items.filter((item) => {
+      if (activeTab === 'low' && item.quantity > item.min_quantity) return false;
+      if (familyFilter !== 'all' && (item.category || 'General') !== familyFilter) return false;
+      if (
+        supplierFilter !== 'all' &&
+        (item.supplier || '').toLowerCase() !== supplierFilter.toLowerCase()
+      ) {
+        return false;
       }
 
       if (q) {
@@ -197,61 +239,178 @@ export default function App() {
         return q
           .split(/\s+/)
           .filter(Boolean)
-          .every((word) => hay.includes(word));
+          .every((w) => hay.includes(w));
       }
       return true;
     });
+  }, [items, activeTab, search, familyFilter, supplierFilter]);
 
-    list.sort((a, b) => {
-      let cmp = 0;
-      if (sortField === 'quantity') cmp = a.quantity - b.quantity;
-      else if (sortField === 'sku') cmp = (a.sku || '').localeCompare(b.sku || '');
-      else if (sortField === 'name') cmp = a.name.localeCompare(b.name);
-      else if (sortField === 'category') cmp = (a.category || '').localeCompare(b.category || '');
-      else if (sortField === 'supplier') cmp = (a.supplier || '').localeCompare(b.supplier || '');
-      else if (sortField === 'shelf') cmp = (a.shelf || '').localeCompare(b.shelf || '');
-      else cmp = (a.updated_at || '').localeCompare(b.updated_at || '');
-      return sortDir === 'asc' ? cmp : -cmp;
-    });
+  const lowStockCount = useMemo(
+    () => items.filter((i) => i.quantity <= i.min_quantity).length,
+    [items]
+  );
 
-    return list;
-  }, [items, search, familyFilter, supplierFilter, stockView, sortField, sortDir, mercedesSupplierSet]);
+  // Record index for ERP |< < > >| navigation
+  const currentIndex = useMemo(
+    () => (selectedId ? items.findIndex((i) => i.id === selectedId) : -1),
+    [items, selectedId]
+  );
 
-  const hasSampleItems = useMemo(() => items.some((i) => i.is_sample === 1), [items]);
-
-  function toggleSort(field: SortField) {
-    if (sortField === field) {
-      setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
-    } else {
-      setSortField(field);
-      setSortDir(field === 'quantity' ? 'desc' : 'asc');
-    }
+  function goToIndex(idx: number) {
+    if (items.length === 0) return;
+    const clamped = Math.max(0, Math.min(items.length - 1, idx));
+    loadItemIntoForm(items[clamped]);
   }
 
-  async function handleQtyChange(item: Item, delta: number) {
-    const updated = await api.adjustItem(item.id, delta);
-    await loadData();
-    notify(`${updated.name}: ${updated.quantity} ${updated.unit}`);
-  }
-
-  async function handleDelete(item: Item) {
-    if (!window.confirm(`${t.confirmDelete} ("${item.name}")`)) return;
-    await api.deleteItem(item.id);
-    await loadData();
-    notify(`${t.deleted}: ${item.name}`);
-  }
-
-  async function handleClearSample() {
-    if (!window.confirm(t.confirmClearSamples)) {
+  async function handleSaveForm() {
+    if (!name.trim()) {
+      notify(lang === 'es' ? 'Falta el Nombre del Producto*' : 'Product Name is required*');
+      setActiveTab('form');
       return;
     }
-    await api.clearSample();
+    setFormBusy(true);
+    try {
+      const payload = {
+        sku: sku.trim(),
+        barcode: (barcode || sku).trim(),
+        name: name.trim(),
+        category: category.trim() || 'General',
+        supplier: supplier.trim(),
+        shelf: shelf.trim().toUpperCase(),
+        quantity: Math.max(0, Number(quantity) || 0),
+        min_quantity: Math.max(0, Number(minQty) || 0),
+        unit: unit.trim() || 'pcs',
+        unit_cost: Math.max(0, Number(unitCost) || 0),
+        aliases: aliases.trim(),
+        notes: notes.trim(),
+      };
+      let saved: Item;
+      if (selectedId) {
+        saved = await api.updateItem(selectedId, payload);
+        notify(`${t.partUpdated}: ${saved.name}`);
+      } else {
+        saved = await api.createItem(payload);
+        setSelectedId(saved.id);
+        notify(`${t.partAdded}: ${saved.name}`);
+      }
+      await loadData();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Save error');
+    } finally {
+      setFormBusy(false);
+    }
+  }
+
+  async function handleDuplicateCurrent() {
+    if (!selectedId) return;
+    setSelectedId(null);
+    setSku('');
+    setBarcode('');
+    setName(`${name} (Copia)`);
+    notify(lang === 'es' ? 'Artículo duplicado — edita y pulsa Guardar' : 'Duplicated — edit & Save');
+  }
+
+  async function handleDeleteCurrent() {
+    if (!selectedId) return;
+    if (!window.confirm(`${t.confirmDelete} ("${name}")`)) return;
+    await api.deleteItem(selectedId);
     await loadData();
-    notify(t.clearSamples);
+    clearForm();
+    notify(`${t.deleted}: ${name}`);
+  }
+
+  async function handleAiLookupInForm() {
+    const code = (sku || barcode).trim();
+    if (!code) {
+      notify(lang === 'es' ? 'Escribe una referencia primero' : 'Enter a reference first');
+      return;
+    }
+    setFormBusy(true);
+    notify(lang === 'es' ? 'Buscando referencia y equivalencias en internet...' : 'Searching internet...');
+    try {
+      const res = await api.lookupBarcode(code, lang);
+      if (res.reference) setSku(res.reference);
+      if (res.product_name) setName(res.product_name);
+      if (res.category) setCategory(res.category);
+      if (res.supplier) setSupplier(res.supplier);
+      if (res.cross_refs && res.cross_refs.length > 0) setAliases(res.cross_refs.join(', '));
+      if (res.notes && !notes) setNotes(res.notes);
+
+      const matches = [...(res.exactMatches || []), ...(res.equivalentMatches || [])];
+      if (matches.length > 0 && !selectedId) {
+        setFormDuplicates(matches);
+        notify(`¡Atención! Ya existe en stock: ${matches[0].name} (${matches[0].quantity} ${matches[0].unit})`);
+      } else {
+        notify(`${res.aiProvider || 'Web'}: ${res.product_name || res.reference}`);
+      }
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Lookup error');
+    } finally {
+      setFormBusy(false);
+    }
+  }
+
+  async function handlePhotoScanInForm(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setFormBusy(true);
+    notify(lang === 'es' ? 'Leyendo foto con IA...' : 'Reading label photo with AI...');
+    try {
+      let detectedBarcode = '';
+      try {
+        const decoder = new Html5Qrcode('erp-form-photo-decoder');
+        detectedBarcode = await decoder.scanFile(file, false);
+        decoder.clear();
+      } catch {
+        // Vision AI fallback
+      }
+      const { base64, mimeType } = await resizePhotoToBase64(file);
+      const res = await api.scanLabelWithAi({ imageBase64: base64, mimeType, detectedBarcode, lang });
+      if (res.reference) {
+        setSku(res.reference);
+        setBarcode(res.compactCode || res.reference);
+      }
+      if (res.product_name) setName(res.product_name);
+      if (res.category) setCategory(res.category);
+      if (res.supplier) setSupplier(res.supplier);
+      if (res.cross_refs && res.cross_refs.length > 0) setAliases(res.cross_refs.join(', '));
+      if (res.quantity) setQuantity(String(res.quantity));
+      if (res.notes && !notes) setNotes(res.notes);
+
+      const matches = [...(res.exactMatches || []), ...(res.equivalentMatches || [])];
+      if (matches.length > 0 && !selectedId) {
+        setFormDuplicates(matches);
+        notify(`¡Ya existe en stock! ${matches[0].name} [${matches[0].shelf || '-'}]`);
+      } else {
+        notify(`${res.aiProvider || 'Escaneado'}: ${res.product_name || res.reference}`);
+      }
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Photo scan error');
+    } finally {
+      setFormBusy(false);
+      e.target.value = '';
+    }
+  }
+
+  async function handleQuickGridQty(item: Item, delta: number) {
+    const updated = await api.adjustItem(item.id, delta);
+    await loadData();
+    notify(`${updated.name} → ${updated.quantity} ${updated.unit}`);
   }
 
   function handleExportCsv() {
-    const headers = ['Reference', 'Product Name', 'Family', 'Supplier', 'Shelf', 'Quantity', 'Min Stock', 'Unit', 'Notes'];
+    const headers = [
+      'Referencia',
+      'Producto',
+      'Familia',
+      'Proveedor',
+      'Estanteria',
+      'Stock',
+      'Minimo',
+      'Unidad',
+      'Equivalencias',
+      'Notas',
+    ];
     const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const rows = filteredItems.map((i) =>
       [
@@ -263,6 +422,7 @@ export default function App() {
         i.quantity,
         i.min_quantity,
         esc(i.unit),
+        esc(i.aliases || ''),
         esc(i.notes),
       ].join(',')
     );
@@ -272,748 +432,960 @@ export default function App() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `workshop-inventory-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `almacen-taller-${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
-    notify(`Exported ${filteredItems.length} items to CSV`);
+    notify(`${t.exportedCsv} (${filteredItems.length})`);
   }
 
-  const matchedStockTotal = useMemo(
-    () => filteredItems.reduce((sum, i) => sum + (Number(i.quantity) || 0), 0),
-    [filteredItems]
-  );
+  const formQtyNum = Number(quantity) || 0;
+  const formMinNum = Number(minQty) || 0;
+  const formStockStatus =
+    formQtyNum <= 0
+      ? { label: t.outOfStock.toUpperCase(), cls: 'bg-red-600 text-white' }
+      : formQtyNum <= formMinNum
+        ? { label: t.lowStock.toUpperCase(), cls: 'bg-amber-500 text-white' }
+        : { label: t.inStock.toUpperCase(), cls: 'bg-green-700 text-white' };
+
+  const hasSampleItems = useMemo(() => items.some((i) => i.is_sample === 1), [items]);
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
-      {/* Clean Top Bar */}
-      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-sm border-b border-slate-200">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-15 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="h-8 w-8 rounded-lg bg-slate-900 text-white flex items-center justify-center shrink-0">
-              <Package className="h-4 w-4" />
-            </div>
-            <div className="truncate">
-              <h1 className="text-sm sm:text-base font-semibold tracking-tight text-slate-900 leading-tight">
-                {t.appTitle}
-              </h1>
-              <p className="text-[11px] text-slate-500 hidden sm:block">{t.appSubtitle}</p>
-            </div>
+    <div className="min-h-screen flex flex-col bg-[#dce6f2] select-none">
+      {/* 1. Classic Dark Charcoal Top Menu Bar + Colored Quick Action Squares */}
+      <header className="bg-[#3b3f44] text-white h-10 px-2 flex items-center justify-between gap-2 border-b border-[#232629] shrink-0">
+        <div className="flex items-center gap-0.5 overflow-x-auto">
+          <span className="font-bold text-xs px-2.5 py-1 bg-[#2b2f33] border border-[#52575d] mr-1 tracking-wide shrink-0">
+            ALMACÉN TALLER
+          </span>
+          <button
+            type="button"
+            onClick={() => setActiveTab('locate')}
+            className={`px-2.5 py-1 text-xs hover:bg-[#4f555c] cursor-pointer shrink-0 ${
+              activeTab === 'locate' ? 'bg-[#4f555c] font-semibold' : ''
+            }`}
+          >
+            {t.menuWarehouse} ▾
+          </button>
+          <button
+            type="button"
+            onClick={clearForm}
+            className={`px-2.5 py-1 text-xs hover:bg-[#4f555c] cursor-pointer shrink-0 ${
+              activeTab === 'form' ? 'bg-[#4f555c] font-semibold' : ''
+            }`}
+          >
+            {t.tabForm} ▾
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('scan')}
+            className={`px-2.5 py-1 text-xs hover:bg-[#4f555c] cursor-pointer shrink-0 ${
+              activeTab === 'scan' ? 'bg-[#4f555c] font-semibold' : ''
+            }`}
+          >
+            {t.tabScanner} ▾
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('suppliers')}
+            className={`px-2.5 py-1 text-xs hover:bg-[#4f555c] cursor-pointer shrink-0 ${
+              activeTab === 'suppliers' ? 'bg-[#4f555c] font-semibold' : ''
+            }`}
+          >
+            {t.menuSuppliers} ▾
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('low')}
+            className={`px-2.5 py-1 text-xs hover:bg-[#4f555c] cursor-pointer shrink-0 ${
+              activeTab === 'low' ? 'bg-[#4f555c] font-semibold' : ''
+            }`}
+          >
+            {t.menuReports} ({lowStockCount}) ▾
+          </button>
+        </div>
+
+        {/* Right Square Action Buttons (Matching ERP Screenshot) + ES/CA/EN */}
+        <div className="flex items-center gap-1 shrink-0">
+          <div className="inline-flex border border-[#5a6068] bg-[#2a2d31] text-[11px] font-bold mr-1">
+            {(['es', 'ca', 'en'] as Lang[]).map((code) => (
+              <button
+                key={code}
+                type="button"
+                onClick={() => changeLang(code)}
+                className={`px-1.5 py-0.5 uppercase cursor-pointer ${
+                  lang === code ? 'bg-[#1b75d0] text-white' : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                {code}
+              </button>
+            ))}
           </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-2">
-            {/* ES / CA / EN Language Switcher */}
-            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-[11px] font-semibold">
-              {(['es', 'ca', 'en'] as Lang[]).map((code) => (
-                <button
-                  key={code}
-                  type="button"
-                  onClick={() => changeLang(code)}
-                  className={`px-2 py-1 rounded-md uppercase transition-colors cursor-pointer ${
-                    lang === code
-                      ? 'bg-white text-slate-900 shadow-2xs'
-                      : 'text-slate-500 hover:text-slate-800'
-                  }`}
-                >
-                  {code}
-                </button>
-              ))}
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setScanOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-medium shadow-xs transition-colors cursor-pointer"
-            >
-              <ScanBarcode className="h-4 w-4" />
-              <span className="hidden sm:inline">{t.scanCode}</span>
-              {meta?.aiConfigured && (
-                <span className="hidden md:inline-flex items-center gap-0.5 text-[10px] bg-blue-500 px-1.5 py-0.5 rounded font-semibold">
-                  <Sparkles className="h-2.5 w-2.5" /> AI
-                </span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setEditingItem(null);
-                setPrefillName('');
-                setFormOpen(true);
-              }}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-medium transition-colors cursor-pointer"
-            >
-              <Plus className="h-4 w-4" />
-              <span>{t.addPart}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setSuppliersOpen(true)}
-              className="inline-flex items-center gap-1.5 p-2 sm:px-3 sm:py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs sm:text-sm font-medium transition-colors cursor-pointer"
-              title={t.suppliersAndAi}
-            >
-              <Building2 className="h-4 w-4 text-slate-500" />
-              <span className="hidden md:inline">{t.suppliersAndAi}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={handleExportCsv}
-              title={t.exportedCsv}
-              className="hidden sm:inline-flex items-center justify-center p-2 sm:px-3 sm:py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs sm:text-sm font-medium transition-colors cursor-pointer"
-            >
-              <Download className="h-4 w-4 text-slate-500" />
-              <span className="hidden lg:inline ml-1.5">{t.csv}</span>
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => {
+              loadData();
+              notify('Actualizado');
+            }}
+            title="Refrescar"
+            className="w-7 h-7 bg-[#e65100] hover:bg-[#f57c00] flex items-center justify-center rounded-xs cursor-pointer"
+          >
+            <RefreshCw className="h-3.5 w-3.5 text-white" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('suppliers')}
+            title={meta?.aiConfigured ? `IA Activa: ${meta.aiProvider}` : 'Configurar IA'}
+            className="w-7 h-7 bg-[#2e7d32] hover:bg-[#388e3c] flex items-center justify-center rounded-xs cursor-pointer"
+          >
+            <Info className="h-3.5 w-3.5 text-white" />
+          </button>
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            title={t.btnExport}
+            className="w-7 h-7 bg-[#00897b] hover:bg-[#009688] flex items-center justify-center rounded-xs cursor-pointer"
+          >
+            <Download className="h-3.5 w-3.5 text-white" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('scan')}
+            title={t.tabScanner}
+            className="w-7 h-7 bg-[#0288d1] hover:bg-[#039be5] flex items-center justify-center rounded-xs cursor-pointer"
+          >
+            <ScanBarcode className="h-3.5 w-3.5 text-white" />
+          </button>
+          <button
+            type="button"
+            onClick={clearForm}
+            title={t.addPart}
+            className="w-7 h-7 bg-[#1565c0] hover:bg-[#1976d2] flex items-center justify-center rounded-xs cursor-pointer"
+          >
+            <Plus className="h-4 w-4 text-white" />
+          </button>
         </div>
       </header>
 
-      <main className="max-w-7xl w-full mx-auto px-4 sm:px-6 py-5 flex-1 space-y-4">
-        {/* Compact At-a-Glance Filter Strip */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      {/* Main Shell: Left Color-Coded Icon Rail + Main ERP Blue Window */}
+      <div className="flex flex-1 min-h-0">
+        {/* 2. Left Vertical Icon Rail (Blue / Green / Orange blocks just like screenshot) */}
+        <aside className="w-10 bg-[#eef3f8] border-r border-[#9db4ce] py-1.5 flex flex-col items-center gap-1 shrink-0">
+          {/* Blue group: Core Inventory */}
           <button
             type="button"
-            onClick={() => setStockView('all')}
-            className={`text-left rounded-xl p-3.5 border transition-all cursor-pointer ${
-              stockView === 'all'
-                ? 'bg-white border-slate-900 ring-1 ring-slate-900 shadow-xs'
-                : 'bg-white border-slate-200 hover:border-slate-300'
+            onClick={() => setActiveTab('locate')}
+            title={t.tabLocate}
+            className={`w-8 h-8 rounded-xs flex items-center justify-center text-white cursor-pointer ${
+              activeTab === 'locate'
+                ? 'bg-[#0d47a1] ring-2 ring-amber-400'
+                : 'bg-[#1976d2] hover:bg-[#1e88e5]'
             }`}
           >
-            <div className="text-xs font-medium text-slate-500">{t.allParts}</div>
-            <div className="mt-1 flex items-baseline gap-2">
-              <span className="text-2xl font-bold mono text-slate-900">{stats.totalParts}</span>
-              <span className="text-xs text-slate-400 mono">
-                {stats.totalUnits} {t.units}
-              </span>
-            </div>
+            <Search className="h-4 w-4" />
           </button>
-
           <button
             type="button"
-            onClick={() => setStockView(stockView === 'in_stock' ? 'all' : 'in_stock')}
-            className={`text-left rounded-xl p-3.5 border transition-all cursor-pointer ${
-              stockView === 'in_stock'
-                ? 'bg-emerald-50/60 border-emerald-600 ring-1 ring-emerald-600 shadow-xs'
-                : 'bg-white border-slate-200 hover:border-emerald-300'
+            onClick={() => setActiveTab('form')}
+            title={t.tabForm}
+            className={`w-8 h-8 rounded-xs flex items-center justify-center text-white cursor-pointer ${
+              activeTab === 'form'
+                ? 'bg-[#0d47a1] ring-2 ring-amber-400'
+                : 'bg-[#1976d2] hover:bg-[#1e88e5]'
             }`}
           >
-            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-              <span>{t.inStock}</span>
-              <span className="h-2 w-2 rounded-full bg-emerald-500" />
-            </div>
-            <div className="mt-1 flex items-baseline gap-2">
-              <span className="text-2xl font-bold mono text-slate-900">{stats.inStock}</span>
-              <span className="text-xs text-emerald-700 font-medium">{t.readyOnShelf}</span>
-            </div>
+            <FileText className="h-4 w-4" />
           </button>
-
           <button
             type="button"
-            onClick={() => setStockView(stockView === 'low' ? 'all' : 'low')}
-            className={`text-left rounded-xl p-3.5 border transition-all cursor-pointer ${
-              stockView === 'low'
-                ? 'bg-amber-50/70 border-amber-500 ring-1 ring-amber-500 shadow-xs'
-                : 'bg-white border-slate-200 hover:border-amber-300'
+            onClick={() => setActiveTab('scan')}
+            title={t.tabScanner}
+            className={`w-8 h-8 rounded-xs flex items-center justify-center text-white cursor-pointer ${
+              activeTab === 'scan'
+                ? 'bg-[#0d47a1] ring-2 ring-amber-400'
+                : 'bg-[#0288d1] hover:bg-[#039be5]'
             }`}
           >
-            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-              <span>{t.lowOrOut}</span>
-              <span className="h-2 w-2 rounded-full bg-amber-500" />
-            </div>
-            <div className="mt-1 flex items-baseline gap-2">
-              <span className="text-2xl font-bold mono text-slate-900">{stats.lowOrOut}</span>
-              <span className="text-xs text-amber-700 font-medium">{t.needToOrder}</span>
-            </div>
+            <ScanBarcode className="h-4 w-4" />
           </button>
 
+          {/* Green group: Families & Suppliers */}
+          <div className="w-6 border-t border-[#b8cbe0] my-0.5" />
           <button
             type="button"
-            onClick={() => setStockView(stockView === 'mercedes' ? 'all' : 'mercedes')}
-            className={`text-left rounded-xl p-3.5 border transition-all cursor-pointer ${
-              stockView === 'mercedes'
-                ? 'bg-blue-50/70 border-blue-600 ring-1 ring-blue-600 shadow-xs'
-                : 'bg-white border-slate-200 hover:border-blue-300'
+            onClick={() => {
+              setFamilyFilter(familyFilter === 'Filters' ? 'all' : 'Filters');
+              setActiveTab('locate');
+            }}
+            title={translateFamily('Filters', lang)}
+            className={`w-8 h-8 rounded-xs flex items-center justify-center text-white cursor-pointer ${
+              familyFilter === 'Filters' ? 'bg-[#1b5e20] ring-2 ring-amber-400' : 'bg-[#2e7d32] hover:bg-[#388e3c]'
             }`}
           >
-            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-              <span>{t.mercedesParts}</span>
-              <span className="h-2 w-2 rounded-full bg-blue-600" />
-            </div>
-            <div className="mt-1 flex items-baseline gap-2">
-              <span className="text-2xl font-bold mono text-slate-900">{stats.mercedes}</span>
-              <span className="text-xs text-slate-500">MB Motors / Stern</span>
-            </div>
+            <Filter className="h-4 w-4" />
           </button>
-        </div>
+          <button
+            type="button"
+            onClick={() => {
+              setFamilyFilter(familyFilter === 'Oils & Fluids' ? 'all' : 'Oils & Fluids');
+              setActiveTab('locate');
+            }}
+            title={translateFamily('Oils & Fluids', lang)}
+            className={`w-8 h-8 rounded-xs flex items-center justify-center text-white cursor-pointer ${
+              familyFilter === 'Oils & Fluids'
+                ? 'bg-[#1b5e20] ring-2 ring-amber-400'
+                : 'bg-[#2e7d32] hover:bg-[#388e3c]'
+            }`}
+          >
+            <Droplets className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setFamilyFilter(familyFilter === 'Tires' ? 'all' : 'Tires');
+              setActiveTab('locate');
+            }}
+            title={translateFamily('Tires', lang)}
+            className={`w-8 h-8 rounded-xs flex items-center justify-center text-white cursor-pointer ${
+              familyFilter === 'Tires' ? 'bg-[#1b5e20] ring-2 ring-amber-400' : 'bg-[#2e7d32] hover:bg-[#388e3c]'
+            }`}
+          >
+            <CircleDot className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('suppliers')}
+            title={t.tabSuppliers}
+            className={`w-8 h-8 rounded-xs flex items-center justify-center text-white cursor-pointer ${
+              activeTab === 'suppliers'
+                ? 'bg-[#1b5e20] ring-2 ring-amber-400'
+                : 'bg-[#2e7d32] hover:bg-[#388e3c]'
+            }`}
+          >
+            <Building2 className="h-4 w-4" />
+          </button>
 
-        {/* Search + Quick Supplier Filter Panel */}
-        <div className="bg-white border border-slate-200 rounded-xl p-3.5 shadow-2xs space-y-3">
-          <div className="flex flex-col sm:flex-row gap-2.5">
-            <div className="relative flex-1">
-              <Search className="h-4 w-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder={t.searchPlaceholder}
-                className="w-full rounded-lg border border-slate-300 pl-10 pr-9 py-2.5 text-sm placeholder:text-slate-400 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15"
-              />
-              {search && (
+          {/* Orange group: Low Stock & New */}
+          <div className="w-6 border-t border-[#b8cbe0] my-0.5" />
+          <button
+            type="button"
+            onClick={() => setActiveTab('low')}
+            title={`${t.tabLowStock} (${lowStockCount})`}
+            className={`w-8 h-8 rounded-xs flex items-center justify-center text-white cursor-pointer ${
+              activeTab === 'low' ? 'bg-[#bf360c] ring-2 ring-amber-300' : 'bg-[#e65100] hover:bg-[#f57c00]'
+            }`}
+          >
+            <AlertTriangle className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={clearForm}
+            title={t.btnClear}
+            className="w-8 h-8 rounded-xs bg-[#ef6c00] hover:bg-[#fb8c00] flex items-center justify-center text-white cursor-pointer"
+          >
+            <Plus className="h-4 w-4" />
+          </button>
+        </aside>
+
+        {/* 3. Main ERP Window Container */}
+        <div className="flex-1 flex flex-col min-w-0 p-1.5">
+          <div className="flex-1 flex flex-col border border-[#5a84b5] bg-[#b8cbe0] shadow-xs overflow-hidden">
+            {/* Royal-Blue Window Title Bar */}
+            <div className="bg-[#1b75d0] text-white px-3 py-1.5 flex items-center justify-between border-b border-[#125ca8]">
+              <div className="flex items-center gap-2 font-semibold text-sm">
+                <Package className="h-4 w-4" />
+                <span>{t.windowTitle}</span>
+                <span className="text-xs font-normal text-blue-100 ml-1">
+                  ({items.length} {t.parts}
+                  {selectedId && currentIndex >= 0 ? ` · #${currentIndex + 1}` : ''})
+                </span>
+              </div>
+              <div className="text-[11px] text-blue-100 hidden sm:block mono">
+                Wi-Fi: {meta?.networkUrls?.[0] || 'http://localhost:3000'}
+              </div>
+            </div>
+
+            {/* Classic Blue Action Toolbar (|< < > >| Guardar | Limpiar | Duplicar | Eliminar | Imprimir) */}
+            <div className="bg-[#1972cc] px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 border-b border-[#12559b]">
+              <div className="text-xs text-white/95 truncate max-w-md">
+                {statusBar || (meta?.aiConfigured ? `IA Activa: ${meta.aiProvider}` : t.appSubtitle)}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1">
+                {/* Record Navigation */}
                 <button
                   type="button"
-                  onClick={() => setSearch('')}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                  onClick={() => goToIndex(0)}
+                  disabled={items.length === 0}
+                  title="First"
+                  className="erp-nav-btn"
                 >
-                  <X className="h-4 w-4" />
+                  <ChevronsLeft className="h-3.5 w-3.5" />
                 </button>
-              )}
+                <button
+                  type="button"
+                  onClick={() => goToIndex(currentIndex <= 0 ? 0 : currentIndex - 1)}
+                  disabled={items.length === 0}
+                  title="Previous"
+                  className="erp-nav-btn"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => goToIndex(currentIndex < 0 ? 0 : currentIndex + 1)}
+                  disabled={items.length === 0}
+                  title="Next"
+                  className="erp-nav-btn"
+                >
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => goToIndex(items.length - 1)}
+                  disabled={items.length === 0}
+                  title="Last"
+                  className="erp-nav-btn mr-1"
+                >
+                  <ChevronsRight className="h-3.5 w-3.5" />
+                </button>
+
+                <button
+                  type="button"
+                  disabled={formBusy}
+                  onClick={handleSaveForm}
+                  className="erp-toolbar-btn"
+                >
+                  {t.btnSave}
+                </button>
+                <button type="button" onClick={clearForm} className="erp-toolbar-btn">
+                  {t.btnClear}
+                </button>
+                <button
+                  type="button"
+                  disabled={!selectedId}
+                  onClick={handleDuplicateCurrent}
+                  className="erp-toolbar-btn"
+                >
+                  {t.btnDuplicate}
+                </button>
+                <button
+                  type="button"
+                  disabled={!selectedId}
+                  onClick={handleDeleteCurrent}
+                  className="erp-toolbar-btn"
+                >
+                  {t.btnDelete}
+                </button>
+                <button type="button" onClick={handleExportCsv} className="erp-toolbar-btn">
+                  {t.btnExport}
+                </button>
+              </div>
             </div>
 
-            <select
-              value={supplierFilter}
-              onChange={(e) => setSupplierFilter(e.target.value)}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-700 sm:w-60 focus:outline-none focus:border-blue-600"
-            >
-              <option value="all">
-                {t.allSuppliers} ({suppliers.length})
-              </option>
-              {suppliers.map((s) => (
-                <option key={s.id} value={s.name}>
-                  {s.is_mercedes ? '★ ' : ''}
-                  {s.name}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* 1-Click Family Filter Pills */}
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mr-1 shrink-0">
-              {t.familyLabel}
-            </span>
-            <button
-              type="button"
-              onClick={() => setFamilyFilter('all')}
-              className={`px-2.5 py-1 rounded-md text-xs font-medium shrink-0 transition-colors cursor-pointer ${
-                familyFilter === 'all'
-                  ? 'bg-slate-900 text-white'
-                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-              }`}
-            >
-              {t.all} ({items.length})
-            </button>
-            {families
-              .filter((f) => (familyCounts[f] || 0) > 0 || DEFAULT_FAMILIES.slice(0, 8).includes(f))
-              .map((fam) => {
-                const active = familyFilter.toLowerCase() === fam.toLowerCase();
-                const count = familyCounts[fam] || 0;
+            {/* Classic Horizontal Tab Strip (Formularios | Localizar | Escáner IA | Stock Bajo | Proveedores) */}
+            <div className="bg-[#c9d9eb] border-b border-[#8ca7c7] px-2 pt-1 flex items-center gap-0.5 overflow-x-auto">
+              {(
+                [
+                  { id: 'form', label: t.tabForm },
+                  { id: 'locate', label: `${t.tabLocate} (${items.length})` },
+                  { id: 'scan', label: t.tabScanner },
+                  { id: 'low', label: `${t.tabLowStock} (${lowStockCount})` },
+                  { id: 'suppliers', label: `${t.tabSuppliers} (${suppliers.length})` },
+                ] as { id: ErpTab; label: string }[]
+              ).map((tab) => {
+                const active = activeTab === tab.id;
                 return (
                   <button
-                    key={fam}
+                    key={tab.id}
                     type="button"
-                    onClick={() => setFamilyFilter(active ? 'all' : fam)}
-                    className={`px-2.5 py-1 rounded-md text-xs font-medium shrink-0 transition-colors cursor-pointer ${
+                    onClick={() => setActiveTab(tab.id)}
+                    className={`px-4 py-1.5 text-xs font-semibold border-b-2 transition-colors cursor-pointer shrink-0 ${
                       active
-                        ? 'bg-blue-600 text-white'
-                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                        ? 'border-[#5e35b1] text-[#111827] bg-[#b8cbe0]'
+                        : 'border-transparent text-[#3d536b] hover:text-[#111827] hover:bg-[#dbe6f2]'
                     }`}
                   >
-                    {translateFamily(fam, lang)}
-                    {count > 0 && (
-                      <span
-                        className={`ml-1.5 mono text-[10px] ${
-                          active ? 'text-blue-100' : 'text-slate-400'
-                        }`}
-                      >
-                        {count}
-                      </span>
-                    )}
+                    {tab.label}
                   </button>
                 );
               })}
-          </div>
-
-          {/* 1-Click Supplier Chips */}
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 border-t border-slate-100 pt-2.5">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mr-1 shrink-0">
-              {t.supplierLabel}
-            </span>
-            <button
-              type="button"
-              onClick={() => setSupplierFilter('all')}
-              className={`px-2.5 py-1 rounded-md text-xs font-medium shrink-0 transition-colors cursor-pointer ${
-                supplierFilter === 'all'
-                  ? 'bg-slate-900 text-white'
-                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-              }`}
-            >
-              {t.all}
-            </button>
-            {topSupplierChips.map((s) => {
-              const active = supplierFilter.toLowerCase() === s.name.toLowerCase();
-              return (
-                <button
-                  key={s.id}
-                  type="button"
-                  onClick={() => setSupplierFilter(active ? 'all' : s.name)}
-                  className={`px-2.5 py-1 rounded-md text-xs font-medium shrink-0 transition-colors cursor-pointer ${
-                    active
-                      ? 'bg-blue-600 text-white'
-                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                  }`}
-                >
-                  {s.name}
-                </button>
-              );
-            })}
-            <button
-              type="button"
-              onClick={() => setSuppliersOpen(true)}
-              className="px-2.5 py-1 rounded-md text-xs font-medium text-blue-700 hover:bg-blue-50 shrink-0 cursor-pointer"
-            >
-              {t.manageAll}
-            </button>
-          </div>
-        </div>
-
-        {/* Live "Check Before Buying" Verdict Banner */}
-        {search.trim() && (
-          <div
-            className={`rounded-xl border px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-sm ${
-              matchedStockTotal > 0
-                ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
-                : 'bg-white border-slate-300 text-slate-800'
-            }`}
-          >
-            <div className="flex items-center gap-2.5">
-              {matchedStockTotal > 0 ? (
-                <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0" />
-              ) : (
-                <AlertTriangle className="h-5 w-5 text-amber-500 shrink-0" />
-              )}
-              {matchedStockTotal > 0 ? (
-                <span>
-                  <strong>{t.alreadyInStockVerdict}</strong> {matchedStockTotal}{' '}
-                  {t.totalUnitsAcross} {filteredItems.length} {t.checkShelvesBeforeBuying}
-                </span>
-              ) : (
-                <span>
-                  {t.nothingMatching} <strong>"{search.trim()}"</strong> {t.safeToOrder}
-                </span>
-              )}
             </div>
-            {filteredItems.length === 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  setEditingItem(null);
-                  setPrefillName(search.trim());
-                  setFormOpen(true);
-                }}
-                className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium shrink-0 cursor-pointer"
-              >
-                + {t.addPart} "{search.trim()}"
-              </button>
-            )}
-          </div>
-        )}
 
-        {/* Main Inventory Table (Desktop) + Clean Cards (Mobile) */}
-        <div className="bg-white border border-slate-200 rounded-xl shadow-2xs overflow-hidden">
-          {loading ? (
-            <div className="p-12 text-center text-sm text-slate-400">{t.loading}</div>
-          ) : filteredItems.length === 0 ? (
-            <div className="p-12 text-center space-y-2">
-              <p className="text-sm font-medium text-slate-700">{t.noItemsMatch}</p>
-              <p className="text-xs text-slate-500">{t.noItemsHint}</p>
-              {(search || familyFilter !== 'all' || supplierFilter !== 'all' || stockView !== 'all') && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSearch('');
-                    setFamilyFilter('all');
-                    setSupplierFilter('all');
-                    setStockView('all');
-                  }}
-                  className="mt-2 px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
-                >
-                  {t.resetFilters}
-                </button>
-              )}
-            </div>
-          ) : (
-            <>
-              {/* Desktop Table */}
-              <div className="hidden md:block overflow-x-auto">
-                <table className="w-full text-sm text-left">
-                  <thead className="bg-slate-50/90 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                    <tr>
-                      <th className="px-4 py-3">
-                        <button
-                          type="button"
-                          onClick={() => toggleSort('sku')}
-                          className="inline-flex items-center gap-1 hover:text-slate-900 cursor-pointer"
-                        >
-                          {t.colRef} <ArrowUpDown className="h-3 w-3" />
-                        </button>
-                      </th>
-                      <th className="px-4 py-3">
-                        <button
-                          type="button"
-                          onClick={() => toggleSort('name')}
-                          className="inline-flex items-center gap-1 hover:text-slate-900 cursor-pointer"
-                        >
-                          {t.colName} <ArrowUpDown className="h-3 w-3" />
-                        </button>
-                      </th>
-                      <th className="px-4 py-3">
-                        <button
-                          type="button"
-                          onClick={() => toggleSort('category')}
-                          className="inline-flex items-center gap-1 hover:text-slate-900 cursor-pointer"
-                        >
-                          {t.colFamily} <ArrowUpDown className="h-3 w-3" />
-                        </button>
-                      </th>
-                      <th className="px-4 py-3">
-                        <button
-                          type="button"
-                          onClick={() => toggleSort('supplier')}
-                          className="inline-flex items-center gap-1 hover:text-slate-900 cursor-pointer"
-                        >
-                          {t.colSupplier} <ArrowUpDown className="h-3 w-3" />
-                        </button>
-                      </th>
-                      <th className="px-4 py-3">
-                        <button
-                          type="button"
-                          onClick={() => toggleSort('shelf')}
-                          className="inline-flex items-center gap-1 hover:text-slate-900 cursor-pointer"
-                        >
-                          {t.colShelf} <ArrowUpDown className="h-3 w-3" />
-                        </button>
-                      </th>
-                      <th className="px-4 py-3 text-center">
-                        <button
-                          type="button"
-                          onClick={() => toggleSort('quantity')}
-                          className="inline-flex items-center gap-1 hover:text-slate-900 cursor-pointer"
-                        >
-                          {t.colStock} <ArrowUpDown className="h-3 w-3" />
-                        </button>
-                      </th>
-                      <th className="px-4 py-3 text-right">{t.colActions}</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {filteredItems.map((item) => {
-                      const isOut = item.quantity <= 0;
-                      const isLow = item.quantity > 0 && item.quantity <= item.min_quantity;
-                      return (
-                        <tr
-                          key={item.id}
-                          className="hover:bg-slate-50/80 transition-colors group"
-                        >
-                          <td className="px-4 py-3">
-                            {item.sku ? (
-                              <span className="mono text-xs font-medium text-slate-700 bg-slate-100 px-2 py-1 rounded whitespace-nowrap inline-block">
-                                {item.sku}
-                              </span>
-                            ) : (
-                              <span className="text-xs text-slate-300">—</span>
-                            )}
-                            {item.aliases && (
-                              <div
-                                className="mono text-[10px] text-slate-400 mt-1 max-w-44 truncate"
-                                title={`Equivalents: ${item.aliases}`}
-                              >
-                                ≈ {item.aliases}
-                              </div>
-                            )}
-                          </td>
-
-                          <td className="px-4 py-3">
-                            <div className="font-medium text-slate-900">{item.name}</div>
-                            {item.notes && (
-                              <div className="text-xs text-slate-500 mt-0.5 line-clamp-1">
-                                {item.notes}
-                              </div>
-                            )}
-                          </td>
-
-                          <td className="px-4 py-3 whitespace-nowrap">
+            {/* Active Tab Body (Classic #b8cbe0 steel-blue ERP surface) */}
+            <div className="flex-1 overflow-y-auto bg-[#b8cbe0] select-text">
+              {/* TAB 1: FORMULARIOS (Matches Screenshot Field Layout) */}
+              {activeTab === 'form' && (
+                <div className="space-y-2.5 pb-4">
+                  {/* Top Fields Block */}
+                  <div className="p-3 space-y-2.5">
+                    {formDuplicates.length > 0 && (
+                      <div className="bg-amber-50 border border-amber-500 px-3 py-2 text-xs space-y-1">
+                        <div className="font-bold text-amber-950">{t.similarExists}</div>
+                        {formDuplicates.slice(0, 2).map((d) => (
+                          <div key={d.id} className="flex items-center justify-between gap-2">
+                            <span>
+                              <strong>{d.name}</strong> (<span className="mono">{d.sku || '—'}</span>) —{' '}
+                              <strong>
+                                {d.quantity} {d.unit}
+                              </strong>{' '}
+                              [{d.shelf || '-'}]
+                            </span>
                             <button
                               type="button"
-                              onClick={() => setFamilyFilter(item.category || 'General')}
-                              className={`inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold border cursor-pointer ${
-                                FAMILY_STYLES[item.category || ''] ||
-                                'bg-slate-100 text-slate-700 border-slate-200'
-                              }`}
+                              onClick={() => loadItemIntoForm(d)}
+                              className="text-blue-800 underline font-semibold cursor-pointer"
                             >
-                              {translateFamily(item.category || 'General', lang)}
+                              {t.editInstead}
                             </button>
-                          </td>
-
-                          <td className="px-4 py-3 whitespace-nowrap">
-                            {item.supplier ? (
-                              <button
-                                type="button"
-                                onClick={() => setSupplierFilter(item.supplier)}
-                                className="text-xs font-medium text-slate-700 hover:text-blue-700 hover:underline cursor-pointer"
-                              >
-                                {item.supplier}
-                              </button>
-                            ) : (
-                              <span className="text-xs text-slate-300">—</span>
-                            )}
-                          </td>
-
-                          <td className="px-4 py-3 whitespace-nowrap">
-                            {item.shelf ? (
-                              <span className="inline-flex items-center gap-1 mono text-xs font-semibold text-slate-800 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded">
-                                <MapPin className="h-3 w-3 text-slate-400" />
-                                {item.shelf}
-                              </span>
-                            ) : (
-                              <span className="text-xs text-slate-300">—</span>
-                            )}
-                          </td>
-
-                          <td className="px-4 py-3 whitespace-nowrap">
-                            <div className="flex items-center justify-center gap-2">
-                              <button
-                                type="button"
-                                disabled={item.quantity <= 0}
-                                onClick={() => handleQtyChange(item, -1)}
-                                className="h-7 w-7 rounded-md border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-35 text-slate-700 font-medium cursor-pointer"
-                              >
-                                −
-                              </button>
-                              <div className="min-w-20 text-center">
-                                <span
-                                  className={`inline-flex items-center justify-center px-2 py-0.5 rounded-full text-xs font-semibold mono ${
-                                    isOut
-                                      ? 'bg-rose-50 text-rose-700 border border-rose-200'
-                                      : isLow
-                                        ? 'bg-amber-50 text-amber-800 border border-amber-200'
-                                        : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                                  }`}
-                                >
-                                  {item.quantity} {item.unit}
-                                </span>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => handleQtyChange(item, 1)}
-                                className="h-7 w-7 rounded-md border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 font-medium cursor-pointer"
-                              >
-                                +
-                              </button>
-                            </div>
-                          </td>
-
-                          <td className="px-4 py-3 whitespace-nowrap text-right">
-                            <div className="inline-flex items-center gap-1">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setEditingItem(item);
-                                  setFormOpen(true);
-                                }}
-                                title="Edit / Rename"
-                                className="p-1.5 rounded-md text-slate-500 hover:text-slate-900 hover:bg-slate-100 cursor-pointer"
-                              >
-                                <Pencil className="h-4 w-4" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleDelete(item)}
-                                title="Delete"
-                                className="p-1.5 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
-                              >
-                                <Trash2 className="h-4 w-4" />
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-
-              {/* Mobile Clean Cards */}
-              <div className="md:hidden divide-y divide-slate-100">
-                {filteredItems.map((item) => {
-                  const isOut = item.quantity <= 0;
-                  const isLow = item.quantity > 0 && item.quantity <= item.min_quantity;
-                  return (
-                    <div key={item.id} className="p-4 space-y-2.5">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="font-semibold text-sm text-slate-900">{item.name}</div>
-                          <div className="flex flex-wrap items-center gap-1.5 mt-1">
-                            <span
-                              className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${
-                                FAMILY_STYLES[item.category || ''] ||
-                                'bg-slate-100 text-slate-700 border-slate-200'
-                              }`}
-                            >
-                              {translateFamily(item.category || 'General', lang)}
-                            </span>
-                            {item.sku && (
-                              <span className="mono text-[11px] text-slate-700 bg-slate-100 px-1.5 py-0.5 rounded">
-                                {item.sku}
-                              </span>
-                            )}
-                            {item.shelf && (
-                              <span className="mono text-[11px] font-semibold text-slate-800 bg-slate-100 border border-slate-200 px-1.5 py-0.5 rounded">
-                                Shelf {item.shelf}
-                              </span>
-                            )}
-                            {item.supplier && (
-                              <span className="text-[11px] text-slate-500">{item.supplier}</span>
-                            )}
                           </div>
-                        </div>
+                        ))}
+                      </div>
+                    )}
 
-                        <div className="flex items-center gap-1 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingItem(item);
-                              setFormOpen(true);
+                    {/* Row 1: Código / Referencia + Nombre* + Código Barras */}
+                    <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5">
+                      <div className="md:col-span-3">
+                        <label className="erp-label">{t.colRef}</label>
+                        <div className="flex">
+                          <input
+                            type="text"
+                            value={sku}
+                            onChange={(e) => setSku(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' && !name.trim() && sku.trim()) {
+                                e.preventDefault();
+                                handleAiLookupInForm();
+                              }
                             }}
-                            className="p-1.5 rounded-md text-slate-500 hover:bg-slate-100"
-                          >
-                            <Pencil className="h-4 w-4" />
-                          </button>
+                            placeholder="A 654 180 11 00"
+                            className="erp-input mono font-semibold"
+                          />
                           <button
                             type="button"
-                            onClick={() => handleDelete(item)}
-                            className="p-1.5 rounded-md text-slate-400 hover:text-rose-600"
+                            disabled={formBusy}
+                            onClick={handleAiLookupInForm}
+                            title={t.findWithAiBtn}
+                            className="px-2 bg-[#e8eff7] border border-l-0 border-[#9db4ce] hover:bg-blue-100 text-slate-700 cursor-pointer"
                           >
-                            <Trash2 className="h-4 w-4" />
+                            <Search className="h-3.5 w-3.5" />
                           </button>
                         </div>
                       </div>
 
-                      <div className="flex items-center justify-between pt-1">
-                        <span
-                          className={`text-xs font-semibold px-2 py-0.5 rounded-full mono ${
-                            isOut
-                              ? 'bg-rose-50 text-rose-700'
-                              : isLow
-                                ? 'bg-amber-50 text-amber-800'
-                                : 'bg-emerald-50 text-emerald-800'
-                          }`}
-                        >
-                          {isOut ? t.outOfStock : isLow ? t.lowStock : t.inStock}
-                        </span>
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            disabled={item.quantity <= 0}
-                            onClick={() => handleQtyChange(item, -1)}
-                            className="h-8 w-8 rounded-lg border border-slate-300 bg-white font-semibold disabled:opacity-35"
+                      <div className="md:col-span-6">
+                        <label className="erp-label">{t.colName}*</label>
+                        <input
+                          type="text"
+                          value={name}
+                          onChange={(e) => setName(e.target.value)}
+                          placeholder={t.productNamePlaceholder}
+                          className="erp-input erp-input-required font-semibold"
+                        />
+                      </div>
+
+                      <div className="md:col-span-3">
+                        <label className="erp-label">Código Barras / Foto IA</label>
+                        <div className="flex gap-1">
+                          <input
+                            type="text"
+                            value={barcode}
+                            onChange={(e) => setBarcode(e.target.value)}
+                            placeholder="EAN / OEM"
+                            className="erp-input mono"
+                          />
+                          <label
+                            title={t.scanBarcodeBtn}
+                            className="px-2 bg-[#1b75d0] hover:bg-[#1565c0] text-white flex items-center justify-center rounded-xs cursor-pointer shrink-0"
                           >
-                            −
-                          </button>
-                          <span className="min-w-14 text-center mono text-sm font-bold">
-                            {item.quantity} {item.unit}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => handleQtyChange(item, 1)}
-                            className="h-8 w-8 rounded-lg border border-slate-300 bg-white font-semibold"
-                          >
-                            +
-                          </button>
+                            <Camera className="h-3.5 w-3.5" />
+                            <input
+                              type="file"
+                              accept="image/*"
+                              capture="environment"
+                              onChange={handlePhotoScanInForm}
+                              disabled={formBusy}
+                              className="hidden"
+                            />
+                          </label>
                         </div>
+                        <div id="erp-form-photo-decoder" className="hidden" />
                       </div>
                     </div>
-                  );
-                })}
+
+                    {/* Row 2: Familia + Proveedor + Estantería + Unidad */}
+                    <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5">
+                      <div className="md:col-span-3">
+                        <label className="erp-label">{t.familyField}</label>
+                        <select
+                          value={category}
+                          onChange={(e) => setCategory(e.target.value)}
+                          className="erp-input"
+                        >
+                          {families.map((fam) => (
+                            <option key={fam} value={fam}>
+                              {translateFamily(fam, lang)}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="md:col-span-5">
+                        <label className="erp-label">{t.supplierField}</label>
+                        <select
+                          value={supplier}
+                          onChange={(e) => setSupplier(e.target.value)}
+                          className="erp-input"
+                        >
+                          <option value="">{t.selectSupplier}</option>
+                          {suppliers.map((s) => (
+                            <option key={s.id} value={s.name}>
+                              {s.is_mercedes ? '★ ' : ''}
+                              {s.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="md:col-span-2">
+                        <label className="erp-label">{t.shelfLabel}</label>
+                        <input
+                          type="text"
+                          value={shelf}
+                          onChange={(e) => setShelf(e.target.value)}
+                          placeholder="FLT-1 / TIR-1"
+                          className="erp-input mono uppercase font-bold"
+                        />
+                      </div>
+
+                      <div className="md:col-span-2">
+                        <label className="erp-label">{t.unitLabel}</label>
+                        <input
+                          type="text"
+                          value={unit}
+                          onChange={(e) => setUnit(e.target.value)}
+                          className="erp-input"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Blue Section: Control de Stock y Precios */}
+                  <div className="erp-section-bar">{t.secStock}</div>
+                  <div className="px-3 grid grid-cols-2 md:grid-cols-12 gap-2.5 items-end">
+                    <div className="md:col-span-3">
+                      <label className="erp-label">{t.qtyLabel}*</label>
+                      <div className="flex gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setQuantity(String(Math.max(0, (Number(quantity) || 0) - 1)))}
+                          className="erp-toolbar-btn !px-2.5 !h-[27px]"
+                        >
+                          −
+                        </button>
+                        <input
+                          type="number"
+                          min={0}
+                          value={quantity}
+                          onChange={(e) => setQuantity(e.target.value)}
+                          className="erp-input mono font-bold text-center"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setQuantity(String((Number(quantity) || 0) + 1))}
+                          className="erp-toolbar-btn !px-2.5 !h-[27px]"
+                        >
+                          +
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="md:col-span-2">
+                      <label className="erp-label">{t.minStockLabel}</label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={minQty}
+                        onChange={(e) => setMinQty(e.target.value)}
+                        className="erp-input mono text-right"
+                      />
+                    </div>
+
+                    <div className="md:col-span-2">
+                      <label className="erp-label">{t.unitCostLabel}</label>
+                      <input
+                        type="number"
+                        min={0}
+                        step="0.01"
+                        value={unitCost}
+                        onChange={(e) => setUnitCost(e.target.value)}
+                        className="erp-input mono text-right"
+                      />
+                    </div>
+
+                    <div className="md:col-span-2">
+                      <label className="erp-label">{t.statusLabel}</label>
+                      <div
+                        className={`h-[27px] flex items-center justify-center text-[11px] font-bold rounded-xs ${formStockStatus.cls}`}
+                      >
+                        {formStockStatus.label}
+                      </div>
+                    </div>
+
+                    <div className="col-span-2 md:col-span-3 flex justify-end">
+                      <button
+                        type="button"
+                        disabled={formBusy}
+                        onClick={handleSaveForm}
+                        className="erp-toolbar-btn erp-toolbar-btn-primary !h-[27px] w-full justify-center"
+                      >
+                        {formBusy ? t.saving : t.btnSave}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Blue Section: Equivalencias y Referencias Cruzadas */}
+                  <div className="erp-section-bar">{t.secCrossRefs}</div>
+                  <div className="px-3 grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end">
+                    <div className="md:col-span-9">
+                      <label className="erp-label">{t.crossRefsField}</label>
+                      <input
+                        type="text"
+                        value={aliases}
+                        onChange={(e) => setAliases(e.target.value)}
+                        placeholder="A 654 180 11 00, F 026 407 268, HU 6020 z, OX 1143D"
+                        className="erp-input mono"
+                      />
+                    </div>
+                    <div className="md:col-span-3">
+                      <button
+                        type="button"
+                        disabled={formBusy}
+                        onClick={handleAiLookupInForm}
+                        className="erp-toolbar-btn erp-toolbar-btn-primary w-full justify-center !h-[27px]"
+                      >
+                        <Sparkles className="h-3.5 w-3.5" />
+                        <span className="truncate">{t.findWithAiBtn}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Blue Section: Observaciones y Campos de Usuario */}
+                  <div className="erp-section-bar">{t.secUserFields}</div>
+                  <div className="px-3">
+                    <label className="erp-label">{t.tireSpecLabel} / {t.notesLabel}</label>
+                    <input
+                      type="text"
+                      value={notes}
+                      onChange={(e) => setNotes(e.target.value)}
+                      placeholder={t.notesPlaceholder}
+                      className="erp-input"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* TAB 2 & TAB 4: LOCALIZAR (Full Stock Grid) / STOCK BAJO */}
+              {(activeTab === 'locate' || activeTab === 'low') && (
+                <div className="p-2.5 space-y-2">
+                  {/* Search & Filter Row */}
+                  <div className="grid grid-cols-1 md:grid-cols-12 gap-2 items-end">
+                    <div className="md:col-span-5">
+                      <label className="erp-label">{t.searchPlaceholder}</label>
+                      <div className="flex">
+                        <input
+                          type="text"
+                          value={search}
+                          onChange={(e) => setSearch(e.target.value)}
+                          placeholder="A205... · HU 6020 z · AdBlue · 225/45 R18 · FLT-1"
+                          className="erp-input"
+                        />
+                        {search && (
+                          <button
+                            type="button"
+                            onClick={() => setSearch('')}
+                            className="px-2 bg-white border border-l-0 border-[#9db4ce] text-xs font-bold text-slate-600 cursor-pointer"
+                          >
+                            ✕
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="md:col-span-3">
+                      <label className="erp-label">{t.familyField}</label>
+                      <select
+                        value={familyFilter}
+                        onChange={(e) => setFamilyFilter(e.target.value)}
+                        className="erp-input"
+                      >
+                        <option value="all">
+                          {t.all} ({items.length})
+                        </option>
+                        {families.map((fam) => (
+                          <option key={fam} value={fam}>
+                            {translateFamily(fam, lang)} ({familyCounts[fam] || 0})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="md:col-span-3">
+                      <label className="erp-label">{t.supplierField}</label>
+                      <select
+                        value={supplierFilter}
+                        onChange={(e) => setSupplierFilter(e.target.value)}
+                        className="erp-input"
+                      >
+                        <option value="all">
+                          {t.allSuppliers} ({suppliers.length})
+                        </option>
+                        {suppliers.map((s) => (
+                          <option key={s.id} value={s.name}>
+                            {s.is_mercedes ? '★ ' : ''}
+                            {s.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="md:col-span-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSearch('');
+                          setFamilyFilter('all');
+                          setSupplierFilter('all');
+                        }}
+                        className="erp-toolbar-btn w-full justify-center !h-[27px]"
+                      >
+                        {t.all}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Quick Family Strip */}
+                  <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setFamilyFilter('all')}
+                      className={`px-2 py-0.5 text-[11px] font-semibold border rounded-xs cursor-pointer shrink-0 ${
+                        familyFilter === 'all'
+                          ? 'bg-[#1b75d0] text-white border-[#12559b]'
+                          : 'bg-[#e8f0f8] text-[#1a2b3c] border-[#8ca7c7] hover:bg-white'
+                      }`}
+                    >
+                      {t.all} ({items.length})
+                    </button>
+                    {families
+                      .filter((f) => (familyCounts[f] || 0) > 0 || DEFAULT_FAMILIES.slice(0, 8).includes(f))
+                      .map((fam) => (
+                        <button
+                          key={fam}
+                          type="button"
+                          onClick={() => setFamilyFilter(familyFilter === fam ? 'all' : fam)}
+                          className={`px-2 py-0.5 text-[11px] font-semibold border rounded-xs cursor-pointer shrink-0 ${
+                            familyFilter === fam
+                              ? 'bg-[#1b75d0] text-white border-[#12559b]'
+                              : 'bg-[#e8f0f8] text-[#1a2b3c] border-[#8ca7c7] hover:bg-white'
+                          }`}
+                        >
+                          {translateFamily(fam, lang)} ({familyCounts[fam] || 0})
+                        </button>
+                      ))}
+                  </div>
+
+                  {/* Live Check-Before-Buying Banner */}
+                  {search.trim() && (
+                    <div
+                      className={`px-3 py-1.5 border text-xs font-semibold ${
+                        filteredItems.some((i) => i.quantity > 0)
+                          ? 'bg-green-100 border-green-500 text-green-950'
+                          : 'bg-amber-50 border-amber-400 text-amber-950'
+                      }`}
+                    >
+                      {filteredItems.some((i) => i.quantity > 0)
+                        ? `✓ ${t.alreadyInStockVerdict} ${filteredItems.length} ${t.checkShelvesBeforeBuying}`
+                        : `${t.nothingMatching} "${search.trim()}" ${t.safeToOrder}`}
+                    </div>
+                  )}
+
+                  {/* Crisp Classic ERP Data Grid */}
+                  <div className="bg-white border border-[#8ca7c7] overflow-x-auto">
+                    {loading ? (
+                      <div className="p-8 text-center text-xs text-slate-500">{t.loading}</div>
+                    ) : filteredItems.length === 0 ? (
+                      <div className="p-8 text-center text-xs text-slate-600">{t.noItemsMatch}</div>
+                    ) : (
+                      <table className="w-full text-xs text-left border-collapse">
+                        <thead className="bg-[#dce7f4] border-b border-[#8ca7c7] text-[#1a2b3c]">
+                          <tr>
+                            <th className="px-2.5 py-1.5 border-r border-[#b8cbe0]">{t.colRef}</th>
+                            <th className="px-2.5 py-1.5 border-r border-[#b8cbe0]">{t.colName}</th>
+                            <th className="px-2.5 py-1.5 border-r border-[#b8cbe0]">{t.colFamily}</th>
+                            <th className="px-2.5 py-1.5 border-r border-[#b8cbe0]">{t.colSupplier}</th>
+                            <th className="px-2.5 py-1.5 border-r border-[#b8cbe0]">{t.colShelf}</th>
+                            <th className="px-2.5 py-1.5 border-r border-[#b8cbe0] text-center">
+                              {t.colStock}
+                            </th>
+                            <th className="px-2.5 py-1.5 text-right">{t.colActions}</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-200">
+                          {filteredItems.map((item) => {
+                            const isOut = item.quantity <= 0;
+                            const isLow = item.quantity > 0 && item.quantity <= item.min_quantity;
+                            return (
+                              <tr
+                                key={item.id}
+                                onDoubleClick={() => loadItemIntoForm(item)}
+                                className={`hover:bg-[#e8f2fc] cursor-pointer ${
+                                  selectedId === item.id ? 'bg-[#d4e6fa]' : ''
+                                }`}
+                              >
+                                <td className="px-2.5 py-1.5 border-r border-slate-100 whitespace-nowrap">
+                                  <div className="mono font-semibold text-slate-900">
+                                    {item.sku || '—'}
+                                  </div>
+                                  {item.aliases && (
+                                    <div className="mono text-[10px] text-slate-500 max-w-40 truncate">
+                                      ≈ {item.aliases}
+                                    </div>
+                                  )}
+                                </td>
+                                <td
+                                  className="px-2.5 py-1.5 border-r border-slate-100"
+                                  onClick={() => loadItemIntoForm(item)}
+                                >
+                                  <div className="font-semibold text-slate-900">{item.name}</div>
+                                  {item.notes && (
+                                    <div className="text-[11px] text-slate-500 truncate max-w-sm">
+                                      {item.notes}
+                                    </div>
+                                  )}
+                                </td>
+                                <td className="px-2.5 py-1.5 border-r border-slate-100 whitespace-nowrap">
+                                  <span className="px-1.5 py-0.5 bg-[#e8f0f8] border border-[#b8cbe0] text-[#1a2b3c] font-medium rounded-xs">
+                                    {translateFamily(item.category || 'General', lang)}
+                                  </span>
+                                </td>
+                                <td className="px-2.5 py-1.5 border-r border-slate-100 whitespace-nowrap text-slate-800">
+                                  {item.supplier || '—'}
+                                </td>
+                                <td className="px-2.5 py-1.5 border-r border-slate-100 whitespace-nowrap mono font-bold text-slate-900">
+                                  {item.shelf || '—'}
+                                </td>
+                                <td className="px-2.5 py-1.5 border-r border-slate-100 whitespace-nowrap">
+                                  <div className="flex items-center justify-center gap-1">
+                                    <button
+                                      type="button"
+                                      disabled={item.quantity <= 0}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleQuickGridQty(item, -1);
+                                      }}
+                                      className="w-6 h-5 border border-[#8ca7c7] bg-[#f3f6fa] hover:bg-white font-bold disabled:opacity-35 cursor-pointer"
+                                    >
+                                      −
+                                    </button>
+                                    <span
+                                      className={`min-w-16 text-center mono font-bold px-1.5 py-0.5 rounded-xs ${
+                                        isOut
+                                          ? 'bg-red-100 text-red-800'
+                                          : isLow
+                                            ? 'bg-amber-100 text-amber-900'
+                                            : 'bg-green-100 text-green-900'
+                                      }`}
+                                    >
+                                      {item.quantity} {item.unit}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleQuickGridQty(item, 1);
+                                      }}
+                                      className="w-6 h-5 border border-[#8ca7c7] bg-[#f3f6fa] hover:bg-white font-bold cursor-pointer"
+                                    >
+                                      +
+                                    </button>
+                                  </div>
+                                </td>
+                                <td className="px-2.5 py-1.5 text-right whitespace-nowrap">
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      loadItemIntoForm(item);
+                                    }}
+                                    className="text-blue-700 hover:underline font-semibold cursor-pointer"
+                                  >
+                                    Abrir
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* TAB 3: ESCÁNER IA / CÓDIGO */}
+              {activeTab === 'scan' && (
+                <ScanPanel
+                  lang={lang}
+                  meta={meta}
+                  families={families}
+                  suppliers={suppliers}
+                  onSaved={loadData}
+                  onOpenSettings={() => setActiveTab('suppliers')}
+                />
+              )}
+
+              {/* TAB 5: PROVEEDORES E IA */}
+              {activeTab === 'suppliers' && (
+                <SuppliersPanel
+                  lang={lang}
+                  suppliers={suppliers}
+                  meta={meta}
+                  onSelectSupplier={(supName) => {
+                    setSupplierFilter(supName);
+                    setActiveTab('locate');
+                  }}
+                  onChanged={loadData}
+                />
+              )}
+            </div>
+
+            {/* Bottom ERP Status Bar */}
+            <div className="bg-[#dce7f4] border-t border-[#8ca7c7] px-3 py-1 text-[11px] text-[#1a2b3c] flex flex-wrap items-center justify-between gap-2">
+              <div>
+                {t.showing} <strong>{filteredItems.length}</strong> {t.of}{' '}
+                <strong>{items.length}</strong> {t.parts} · {t.tabLowStock}:{' '}
+                <strong className="text-amber-800">{lowStockCount}</strong>
               </div>
-            </>
-          )}
+              <div className="flex items-center gap-3">
+                {hasSampleItems && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (!window.confirm(t.confirmClearSamples)) return;
+                      await api.clearSample();
+                      await loadData();
+                    }}
+                    className="text-red-700 hover:underline font-semibold cursor-pointer"
+                  >
+                    {t.clearSamples}
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
         </div>
-      </main>
-
-      {/* Subtle Footer */}
-      <footer className="max-w-7xl w-full mx-auto px-4 sm:px-6 py-4 text-xs text-slate-500 flex flex-wrap items-center justify-between gap-2">
-        <div className="inline-flex items-center gap-1.5">
-          <Smartphone className="h-3.5 w-3.5 text-slate-400" />
-          <span>{t.phoneUrl}</span>
-          <span className="mono font-medium text-slate-700 select-all">
-            {meta?.networkUrls?.[0] || 'http://localhost:3000'}
-          </span>
-        </div>
-        <div className="flex items-center gap-4">
-          <span>
-            {t.showing} {filteredItems.length} {t.of} {items.length} {t.parts}
-          </span>
-          {hasSampleItems && (
-            <button
-              type="button"
-              onClick={handleClearSample}
-              className="text-rose-600 hover:underline font-medium cursor-pointer"
-            >
-              {t.clearSamples}
-            </button>
-          )}
-        </div>
-      </footer>
-
-      {/* Modals */}
-      <ItemForm
-        open={formOpen}
-        lang={lang}
-        item={editingItem}
-        initialName={prefillName}
-        families={families}
-        suppliers={suppliers}
-        onClose={() => {
-          setFormOpen(false);
-          setEditingItem(null);
-          setPrefillName('');
-        }}
-        onSaved={async () => {
-          await loadData();
-          notify(editingItem ? t.partUpdated : t.partAdded);
-        }}
-        onEditExisting={(existing) => setEditingItem(existing)}
-      />
-
-      <ScanModal
-        open={scanOpen}
-        lang={lang}
-        meta={meta}
-        families={families}
-        suppliers={suppliers}
-        onClose={() => setScanOpen(false)}
-        onSaved={loadData}
-        onOpenSettings={() => setSuppliersOpen(true)}
-      />
-
-      <SuppliersModal
-        open={suppliersOpen}
-        lang={lang}
-        suppliers={suppliers}
-        meta={meta}
-        onClose={() => setSuppliersOpen(false)}
-        onSelectSupplier={(name) => setSupplierFilter(name)}
-        onChanged={loadData}
-      />
-
-      {/* Minimal Toast */}
-      {toast && (
-        <div className="fixed bottom-5 right-5 z-50 bg-slate-900 text-white text-xs font-medium px-4 py-2.5 rounded-lg shadow-lg">
-          {toast}
-        </div>
-      )}
+      </div>
     </div>
   );
 }
