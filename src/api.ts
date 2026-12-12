@@ -1,4 +1,4 @@
-import type { Item, MetaInfo, ScanResult, Supplier } from './types';
+import type { Item, MetaInfo, ScanResult, Supplier, Transaction } from './types';
 
 async function apiFetch<T>(url: string, options?: RequestInit): Promise<T> {
   const res = await fetch(url, {
@@ -38,14 +38,20 @@ export const api = {
     if (excludeId) p.set('excludeId', String(excludeId));
     return apiFetch<Item[]>(`/api/items/check-duplicate?${p.toString()}`);
   },
-  createItem: (payload: Partial<Item>) =>
+  createItem: (payload: Partial<Item> & { person?: string }) =>
     apiFetch<Item>('/api/items', { method: 'POST', body: JSON.stringify(payload) }),
   updateItem: (id: number, payload: Partial<Item>) =>
     apiFetch<Item>(`/api/items/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
-  adjustItem: (id: number, delta: number) =>
-    apiFetch<Item>(`/api/items/${id}/adjust`, { method: 'POST', body: JSON.stringify({ delta }) }),
+  adjustItem: (id: number, payload: { delta: number; person?: string; note?: string }) =>
+    apiFetch<Item>(`/api/items/${id}/adjust`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   deleteItem: (id: number) =>
     apiFetch<{ ok: boolean }>(`/api/items/${id}`, { method: 'DELETE' }),
+
+  getTransactions: () => apiFetch<Transaction[]>('/api/transactions'),
+
   clearSample: () => apiFetch<{ ok: boolean }>('/api/clear-sample', { method: 'POST' }),
   loadBasics: () => apiFetch<{ ok: boolean }>('/api/load-basics', { method: 'POST' }),
 

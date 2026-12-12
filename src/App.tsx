@@ -1,28 +1,28 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Html5Qrcode } from 'html5-qrcode';
 import {
   Sparkles,
   Search,
   ScanBarcode,
   Plus,
-  Building2,
+  Settings,
   Download,
-  CheckCircle2,
   AlertTriangle,
   Pencil,
   Trash2,
   X,
-  Camera,
-  Smartphone,
   MapPin,
+  History,
+  Package,
+  Smartphone,
 } from 'lucide-react';
 import { api } from './api';
-import type { Item, MetaInfo, Supplier } from './types';
+import type { Item, MetaInfo, Supplier, Transaction, VehicleBrand } from './types';
 import { STRINGS, translateFamily, type Lang } from './i18n';
 import { ScanPanel } from './components/ScanPanel';
 import { SuppliersPanel } from './components/SuppliersPanel';
 
-type TabId = 'stock' | 'scan' | 'low' | 'suppliers';
+type MainTab = 'stock' | 'log' | 'scan';
+type BrandFilter = 'all' | 'Mercedes' | 'Toyota' | 'General';
 
 const DEFAULT_FAMILIES = [
   'Filters',
@@ -37,53 +37,24 @@ const DEFAULT_FAMILIES = [
   'General',
 ];
 
-const FAMILY_BADGE: Record<string, string> = {
-  Filters: 'bg-sky-50 text-sky-700 border-sky-200',
-  'Oils & Fluids': 'bg-amber-50 text-amber-800 border-amber-200',
-  Tires: 'bg-zinc-900 text-white border-zinc-800',
-  Brakes: 'bg-rose-50 text-rose-700 border-rose-200',
-  'Wipers & Service': 'bg-indigo-50 text-indigo-700 border-indigo-200',
-  'Clips & Fasteners': 'bg-zinc-100 text-zinc-700 border-zinc-200',
-  'Electrical & Lighting': 'bg-yellow-50 text-yellow-800 border-yellow-200',
-  'Paint & Consumables': 'bg-purple-50 text-purple-700 border-purple-200',
-  'Mercedes OEM Parts': 'bg-blue-50 text-blue-700 border-blue-200',
-};
-
 function cleanCode(s: string) {
   return (s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 }
 
-function resizePhotoToBase64(file: File): Promise<{ base64: string; mimeType: string }> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error('Could not read photo.'));
-    reader.onload = () => {
-      const img = new Image();
-      img.onerror = () => reject(new Error('Invalid image file.'));
-      img.onload = () => {
-        const maxSide = 1200;
-        let { width, height } = img;
-        if (width > maxSide || height > maxSide) {
-          if (width >= height) {
-            height = Math.round((height * maxSide) / width);
-            width = maxSide;
-          } else {
-            width = Math.round((width * maxSide) / height);
-            height = maxSide;
-          }
-        }
-        const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return reject(new Error('Canvas error'));
-        ctx.drawImage(img, 0, 0, width, height);
-        resolve({ base64: canvas.toDataURL('image/jpeg', 0.85), mimeType: 'image/jpeg' });
-      };
-      img.src = String(reader.result);
-    };
-    reader.readAsDataURL(file);
-  });
+function getItemBrand(item: Item): VehicleBrand {
+  if (item.brand === 'Mercedes' || item.brand === 'Toyota' || item.brand === 'General') {
+    return item.brand;
+  }
+  const sup = (item.supplier || '').toLowerCase();
+  const nm = (item.name || '').toLowerCase();
+  const sku = (item.sku || '').toUpperCase();
+  if (sup.includes('mb motors') || sup.includes('stern') || nm.includes('mercedes') || /^A\s?\d{3}/.test(sku)) {
+    return 'Mercedes';
+  }
+  if (sup.includes('toyota') || nm.includes('toyota')) {
+    return 'Toyota';
+  }
+  return 'General';
 }
 
 export default function App() {
@@ -98,32 +69,47 @@ export default function App() {
     localStorage.setItem('workshop_lang', next);
   }
 
-  const [activeTab, setActiveTab] = useState<TabId>('stock');
+  const [activeTab, setActiveTab] = useState<MainTab>('stock');
   const [items, setItems] = useState<Item[]>([]);
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
+  const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [meta, setMeta] = useState<MetaInfo | null>(null);
   const [loading, setLoading] = useState(true);
 
+  // Stock filters
+  const [brandTab, setBrandTab] = useState<BrandFilter>('all');
   const [search, setSearch] = useState('');
   const [familyFilter, setFamilyFilter] = useState('all');
-  const [supplierFilter, setSupplierFilter] = useState('all');
+  const [lowOnly, setLowOnly] = useState(false);
 
-  // Simple Add / Edit Part Modal
+  // Log filter
+  const [logSearch, setLogSearch] = useState('');
+
+  // Gear modal (Suppliers & AI Keys)
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  // Movement Dialog (- OUT / + IN)
+  const [moveDialog, setMoveDialog] = useState<{ item: Item; mode: 'IN' | 'OUT' } | null>(null);
+  const [moveQty, setMoveQty] = useState(1);
+  const [movePerson, setMovePerson] = useState(
+    () => localStorage.getItem('fyloxa_person_name') || ''
+  );
+  const [moveNote, setMoveNote] = useState('');
+  const [moveBusy, setMoveBusy] = useState(false);
+
+  // Quick Add / Edit Part Dialog
   const [formOpen, setFormOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<Item | null>(null);
-  const [fSku, setFSku] = useState('');
   const [fName, setFName] = useState('');
-  const [fFamily, setFFamily] = useState('Filters');
-  const [fSupplier, setFSupplier] = useState('MB Motors S.A');
-  const [fShelf, setFShelf] = useState('');
+  const [fBrand, setFBrand] = useState<VehicleBrand>('Mercedes');
+  const [fSku, setFSku] = useState('');
   const [fQty, setFQty] = useState('1');
   const [fMinQty, setFMinQty] = useState('1');
-  const [fUnit, setFUnit] = useState('pcs');
-  const [fAliases, setFAliases] = useState('');
-  const [fNotes, setFNotes] = useState('');
+  const [fShelf, setFShelf] = useState('');
+  const [fFamily, setFFamily] = useState('Filters');
+  const [fSupplier, setFSupplier] = useState('MB Motors S.A');
   const [fBusy, setFBusy] = useState(false);
   const [fDups, setFDups] = useState<Item[]>([]);
-  const [fNote, setFNote] = useState('');
 
   const [toast, setToast] = useState<string | null>(null);
 
@@ -133,13 +119,15 @@ export default function App() {
   }, []);
 
   const loadData = useCallback(async () => {
-    const [itemsData, supsData, metaData] = await Promise.all([
+    const [itemsData, supsData, txData, metaData] = await Promise.all([
       api.getItems(),
       api.getSuppliers(),
+      api.getTransactions(),
       api.getMeta(),
     ]);
     setItems(itemsData);
     setSuppliers(supsData);
+    setTransactions(txData);
     setMeta(metaData);
     setLoading(false);
   }, []);
@@ -148,39 +136,21 @@ export default function App() {
     loadData();
   }, [loadData]);
 
-  function openNewForm(prefill = '') {
-    setEditingItem(null);
-    setFSku('');
-    setFName(prefill);
-    setFFamily('Filters');
-    setFSupplier('MB Motors S.A');
-    setFShelf('');
-    setFQty('1');
-    setFMinQty('1');
-    setFUnit('pcs');
-    setFAliases('');
-    setFNotes('');
-    setFDups([]);
-    setFNote('');
-    setFormOpen(true);
-  }
-
-  function openEditForm(item: Item) {
-    setEditingItem(item);
-    setFSku(item.sku || '');
-    setFName(item.name || '');
-    setFFamily(item.category || 'General');
-    setFSupplier(item.supplier || '');
-    setFShelf(item.shelf || '');
-    setFQty(String(item.quantity));
-    setFMinQty(String(item.min_quantity));
-    setFUnit(item.unit || 'pcs');
-    setFAliases(item.aliases || '');
-    setFNotes(item.notes || '');
-    setFDups([]);
-    setFNote('');
-    setFormOpen(true);
-  }
+  // Live duplicate check (including aliases / equivalent references) while typing in Add Part
+  useEffect(() => {
+    if (!formOpen) return;
+    if (fName.trim().length < 2 && fSku.trim().length < 2) {
+      setFDups([]);
+      return;
+    }
+    const timer = setTimeout(() => {
+      api
+        .checkDuplicate(fName.trim(), fSku.trim(), editingItem?.id)
+        .then(setFDups)
+        .catch(() => {});
+    }, 220);
+    return () => clearTimeout(timer);
+  }, [formOpen, fName, fSku, editingItem?.id]);
 
   const families = useMemo(() => {
     const base = meta?.families && meta.families.length > 0 ? meta.families : DEFAULT_FAMILIES;
@@ -189,143 +159,138 @@ export default function App() {
     return Array.from(set);
   }, [meta, items]);
 
-  const familyCounts = useMemo(() => {
-    const counts: Record<string, number> = {};
+  const brandCounts = useMemo(() => {
+    const c = { all: items.length, Mercedes: 0, Toyota: 0, General: 0 };
     for (const i of items) {
-      const f = i.category || 'General';
-      counts[f] = (counts[f] || 0) + 1;
+      c[getItemBrand(i)]++;
     }
-    return counts;
+    return c;
   }, [items]);
 
-  const lowCount = useMemo(
-    () => items.filter((i) => i.quantity <= i.min_quantity).length,
-    [items]
-  );
+  // Low count respects active brand tab so numbers always match what you're looking at
+  const lowCount = useMemo(() => {
+    return items.filter((i) => {
+      if (brandTab !== 'all' && getItemBrand(i) !== brandTab) return false;
+      return i.quantity <= i.min_quantity;
+    }).length;
+  }, [items, brandTab]);
 
   const filteredItems = useMemo(() => {
     const q = search.trim().toLowerCase();
     const qCompact = cleanCode(q);
 
     return items.filter((item) => {
-      if (activeTab === 'low' && item.quantity > item.min_quantity) return false;
+      if (brandTab !== 'all' && getItemBrand(item) !== brandTab) return false;
       if (familyFilter !== 'all' && (item.category || 'General') !== familyFilter) return false;
-      if (
-        supplierFilter !== 'all' &&
-        (item.supplier || '').toLowerCase() !== supplierFilter.toLowerCase()
-      ) {
-        return false;
-      }
+      if (lowOnly && item.quantity > item.min_quantity) return false;
 
       if (q) {
         if (
-          qCompact.length >= 4 &&
+          qCompact.length >= 3 &&
           (cleanCode(item.sku).includes(qCompact) ||
             cleanCode(item.barcode).includes(qCompact) ||
             cleanCode(item.aliases || '').includes(qCompact))
         ) {
           return true;
         }
-        const hay = `${item.name} ${item.sku} ${item.barcode} ${item.aliases || ''} ${item.category} ${item.supplier} ${item.shelf} ${item.notes}`.toLowerCase();
+        const hay = `${item.name} ${item.sku} ${item.barcode} ${item.aliases || ''} ${item.brand || ''} ${item.category} ${item.supplier} ${item.shelf} ${item.notes}`.toLowerCase();
         return q
           .split(/\s+/)
           .filter(Boolean)
-          .every((word) => hay.includes(word));
+          .every((w) => hay.includes(w));
       }
       return true;
     });
-  }, [items, activeTab, search, familyFilter, supplierFilter]);
+  }, [items, brandTab, familyFilter, lowOnly, search]);
 
-  async function handleQtyChange(item: Item, delta: number) {
-    const updated = await api.adjustItem(item.id, delta);
-    await loadData();
-    notify(`${updated.name}: ${updated.quantity} ${updated.unit}`);
+  const filteredTransactions = useMemo(() => {
+    const q = logSearch.trim().toLowerCase();
+    if (!q) return transactions;
+    return transactions.filter((tx) =>
+      `${tx.item_name} ${tx.item_sku || ''} ${tx.person_name} ${tx.job_note} ${tx.action}`
+        .toLowerCase()
+        .includes(q)
+    );
+  }, [transactions, logSearch]);
+
+  function openMoveDialog(item: Item, mode: 'IN' | 'OUT') {
+    setMoveDialog({ item, mode });
+    setMoveQty(1);
+    setMoveNote('');
   }
 
-  async function handleDelete(item: Item) {
-    if (!window.confirm(`${t.confirmDelete} ("${item.name}")`)) return;
-    await api.deleteItem(item.id);
-    await loadData();
-    notify(`${t.deleted}: ${item.name}`);
-  }
+  async function submitMovement(e: React.FormEvent) {
+    e.preventDefault();
+    if (!moveDialog) return;
+    const qty = Math.max(1, Math.floor(Number(moveQty) || 1));
+    const delta = moveDialog.mode === 'IN' ? qty : -qty;
+    const cleanPerson = movePerson.trim();
+    if (cleanPerson) {
+      localStorage.setItem('fyloxa_person_name', cleanPerson);
+    }
 
-  async function handleFormDetect() {
-    if (!fSku.trim()) return;
-    setFBusy(true);
-    setFNote('');
+    setMoveBusy(true);
     try {
-      const res = await api.lookupBarcode(fSku.trim(), lang);
-      if (res.reference) setFSku(res.reference);
-      if (res.cross_refs?.length) setFAliases(res.cross_refs.join(', '));
-      const matches = [...(res.exactMatches || []), ...(res.equivalentMatches || [])];
-      if (matches.length > 0 && !editingItem) {
-        setFDups(matches);
-        setFNote(`${t.alreadyInStockScan} ${matches[0].name} (${matches[0].quantity} ${matches[0].unit})`);
-      } else {
-        if (res.product_name) setFName(res.product_name);
-        if (res.category) setFFamily(res.category);
-        if (res.supplier) setFSupplier(res.supplier);
-        if (res.notes && !fNotes) setFNotes(res.notes);
-        setFNote(res.aiProvider ? `${res.aiProvider}: ${res.product_name}` : res.reference);
-      }
+      const updated = await api.adjustItem(moveDialog.item.id, {
+        delta,
+        person: cleanPerson,
+        note: moveDialog.mode === 'OUT' ? moveNote.trim() : '',
+      });
+      await loadData();
+      notify(
+        `${updated.name}: ${delta > 0 ? `+${qty}` : `−${qty}`} → ${updated.quantity} ${updated.unit}`
+      );
+      setMoveDialog(null);
     } finally {
-      setFBusy(false);
+      setMoveBusy(false);
     }
   }
 
-  async function handleFormPhotoScan(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setFBusy(true);
-    setFNote('');
-    try {
-      let detectedBarcode = '';
-      try {
-        const decoder = new Html5Qrcode('fyloxa-form-decoder');
-        detectedBarcode = await decoder.scanFile(file, false);
-        decoder.clear();
-      } catch {
-        // Vision AI fallback
-      }
-      const { base64, mimeType } = await resizePhotoToBase64(file);
-      const res = await api.scanLabelWithAi({ imageBase64: base64, mimeType, detectedBarcode, lang });
-      if (res.reference) setFSku(res.reference);
-      if (res.product_name) setFName(res.product_name);
-      if (res.category) setFFamily(res.category);
-      if (res.supplier) setFSupplier(res.supplier);
-      if (res.cross_refs?.length) setFAliases(res.cross_refs.join(', '));
-      if (res.quantity) setFQty(String(res.quantity));
-      if (res.notes && !fNotes) setFNotes(res.notes);
-      const matches = [...(res.exactMatches || []), ...(res.equivalentMatches || [])];
-      if (matches.length > 0 && !editingItem) {
-        setFDups(matches);
-        setFNote(`${t.alreadyInStockScan} ${matches[0].name} (${matches[0].quantity} ${matches[0].unit})`);
-      } else {
-        setFNote(res.aiProvider ? `${res.aiProvider}: ${res.product_name}` : res.reference);
-      }
-    } finally {
-      setFBusy(false);
-      e.target.value = '';
-    }
+  function openNewForm() {
+    setEditingItem(null);
+    setFName('');
+    const defaultBrand: VehicleBrand = brandTab === 'Toyota' ? 'Toyota' : brandTab === 'General' ? 'General' : 'Mercedes';
+    setFBrand(defaultBrand);
+    setFSku('');
+    setFQty('1');
+    setFMinQty('1');
+    setFShelf('');
+    setFFamily(familyFilter !== 'all' ? familyFilter : 'Filters');
+    setFSupplier(defaultBrand === 'Toyota' ? 'Toyota Oficial / Recambios' : 'MB Motors S.A');
+    setFDups([]);
+    setFormOpen(true);
   }
 
-  async function handleFormSubmit(e: React.FormEvent) {
+  function openEditForm(item: Item) {
+    setEditingItem(item);
+    setFName(item.name || '');
+    setFBrand(getItemBrand(item));
+    setFSku(item.sku || '');
+    setFQty(String(item.quantity));
+    setFMinQty(String(item.min_quantity));
+    setFShelf(item.shelf || '');
+    setFFamily(item.category || 'General');
+    setFSupplier(item.supplier || '');
+    setFDups([]);
+    setFormOpen(true);
+  }
+
+  async function submitQuickForm(e: React.FormEvent) {
     e.preventDefault();
     if (!fName.trim()) return;
     setFBusy(true);
     try {
       const payload = {
+        name: fName.trim(),
+        brand: fBrand,
         sku: fSku.trim(),
         barcode: fSku.trim(),
-        name: fName.trim(),
-        category: fFamily,
-        supplier: fSupplier.trim(),
-        shelf: fShelf.trim().toUpperCase(),
         quantity: Math.max(0, Number(fQty) || 0),
         min_quantity: Math.max(0, Number(fMinQty) || 0),
-        unit: fUnit.trim() || 'pcs',
-        aliases: fAliases.trim(),
-        notes: fNotes.trim(),
+        shelf: fShelf.trim().toUpperCase(),
+        category: fFamily,
+        supplier: fSupplier.trim(),
+        person: localStorage.getItem('fyloxa_person_name') || '',
       };
       if (editingItem) {
         await api.updateItem(editingItem.id, payload);
@@ -341,11 +306,19 @@ export default function App() {
     }
   }
 
+  async function handleDelete(item: Item) {
+    if (!window.confirm(`${t.confirmDelete} ("${item.name}")`)) return;
+    await api.deleteItem(item.id);
+    await loadData();
+    notify(`${t.deleted}: ${item.name}`);
+  }
+
   function handleExportCsv() {
-    const headers = ['Reference', 'Product Name', 'Family', 'Supplier', 'Shelf', 'Quantity', 'Min Stock', 'Unit', 'Equivalents', 'Notes'];
+    const headers = ['Brand', 'Reference', 'Name', 'Family', 'Supplier', 'Shelf', 'Quantity', 'Minimum', 'Unit', 'Equivalents'];
     const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const rows = filteredItems.map((i) =>
       [
+        esc(getItemBrand(i)),
         esc(i.sku),
         esc(i.name),
         esc(i.category || 'General'),
@@ -355,7 +328,6 @@ export default function App() {
         i.min_quantity,
         esc(i.unit),
         esc(i.aliases || ''),
-        esc(i.notes),
       ].join(',')
     );
     const blob = new Blob([[headers.join(','), ...rows].join('\n')], {
@@ -364,77 +336,43 @@ export default function App() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `fyloxa-inventory-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `fyloxa-stock-${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
     notify(t.exportedCsv);
   }
 
-  const matchedTotal = useMemo(
-    () => filteredItems.reduce((sum, i) => sum + (Number(i.quantity) || 0), 0),
-    [filteredItems]
-  );
-
-  const hasSampleItems = useMemo(() => items.some((i) => i.is_sample === 1), [items]);
+  const outExceedsStock =
+    moveDialog?.mode === 'OUT' && moveQty > moveDialog.item.quantity;
 
   return (
     <div className="min-h-screen flex flex-col bg-zinc-50 text-zinc-900">
-      {/* Fyloxa Branded Sticky Header (Matches fyloxa.com) */}
-      <header className="sticky top-0 z-40 w-full border-b border-zinc-200 bg-white/85 backdrop-blur-md">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
-          {/* Fyloxa Brand Mark */}
-          <div className="flex items-center gap-6">
-            <a
-              href="https://www.fyloxa.com/"
-              target="_blank"
-              rel="noreferrer"
-              className="flex items-center gap-2.5 font-bold text-xl tracking-tight text-zinc-900"
-            >
-              <div className="w-8 h-8 rounded-lg bg-blue-600 flex items-center justify-center text-white shadow-md">
-                <Sparkles className="w-4 h-4" />
-              </div>
-              <span>Fyloxa</span>
-              <span className="hidden sm:inline-block text-[11px] font-semibold text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-full">
-                {lang === 'es' ? 'Almacén' : lang === 'ca' ? 'Magatzem' : 'Inventory'}
-              </span>
-            </a>
+      {/* Simple Fyloxa Top Bar (Mobile-First, Zero Clutter) */}
+      <header className="sticky top-0 z-40 bg-white border-b border-zinc-200">
+        <div className="max-w-5xl mx-auto px-3 sm:px-5 h-16 flex items-center justify-between gap-2">
+          {/* Fyloxa Brand */}
+          <a
+            href="https://www.fyloxa.com/"
+            target="_blank"
+            rel="noreferrer"
+            className="flex items-center gap-2 font-bold text-lg sm:text-xl tracking-tight text-zinc-900 shrink-0"
+          >
+            <div className="w-8 h-8 rounded-lg bg-blue-600 flex items-center justify-center text-white shadow-sm">
+              <Sparkles className="w-4 h-4" />
+            </div>
+            <span>Fyloxa</span>
+          </a>
 
-            {/* 4 Clean Simple Navigation Tabs */}
-            <nav className="hidden md:flex items-center gap-1">
-              {(
-                [
-                  { id: 'stock', label: `Stock (${items.length})` },
-                  { id: 'scan', label: t.scanCode },
-                  { id: 'low', label: `${t.tabLowStock} (${lowCount})` },
-                  { id: 'suppliers', label: t.menuSuppliers },
-                ] as { id: TabId; label: string }[]
-              ).map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`px-3.5 py-2 rounded-lg text-sm font-medium transition-colors cursor-pointer ${
-                    activeTab === tab.id
-                      ? 'bg-blue-50 text-blue-700 font-semibold'
-                      : 'text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </nav>
-          </div>
-
-          {/* Right Controls: ES | CA | EN + Add Part */}
+          {/* Right Controls: ES/CA/EN + Gear (Suppliers & AI) + Big Add Button */}
           <div className="flex items-center gap-2">
-            <div className="inline-flex rounded-lg border border-zinc-200 bg-zinc-100 p-0.5 text-xs font-semibold">
+            <div className="inline-flex rounded-lg border border-zinc-200 bg-zinc-100 p-0.5 text-xs font-bold">
               {(['es', 'ca', 'en'] as Lang[]).map((code) => (
                 <button
                   key={code}
                   type="button"
                   onClick={() => changeLang(code)}
-                  className={`px-2 py-1 rounded-md uppercase transition-colors cursor-pointer ${
-                    lang === code ? 'bg-white text-zinc-900 shadow-2xs' : 'text-zinc-500 hover:text-zinc-900'
+                  className={`min-h-9 px-2.5 rounded-md uppercase cursor-pointer ${
+                    lang === code ? 'bg-white text-zinc-900 shadow-2xs' : 'text-zinc-500'
                   }`}
                 >
                   {code}
@@ -444,425 +382,396 @@ export default function App() {
 
             <button
               type="button"
-              onClick={() => setActiveTab('scan')}
-              className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-800 text-xs sm:text-sm font-semibold cursor-pointer"
+              onClick={() => setSettingsOpen(true)}
+              title={t.settingsTooltip}
+              aria-label={t.settingsTooltip}
+              className="min-h-11 min-w-11 rounded-xl border border-zinc-200 bg-white hover:bg-zinc-100 flex items-center justify-center text-zinc-700 cursor-pointer"
             >
-              <ScanBarcode className="h-4 w-4 text-blue-600" />
-              <span>{t.scanCode}</span>
+              <Settings className="h-5 w-5" />
             </button>
 
             <button
               type="button"
-              onClick={() => openNewForm('')}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-semibold shadow-xs cursor-pointer"
+              onClick={openNewForm}
+              className="min-h-11 px-3.5 sm:px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
             >
-              <Plus className="h-4 w-4" />
+              <Plus className="h-5 w-5" />
               <span>{t.addPart}</span>
             </button>
           </div>
         </div>
 
-        {/* Mobile Simple Tab Strip */}
-        <div className="md:hidden border-t border-zinc-200 px-3 py-1.5 flex items-center gap-1 overflow-x-auto bg-white">
-          {(
-            [
-              { id: 'stock', label: `Stock (${items.length})` },
-              { id: 'scan', label: t.scanCode },
-              { id: 'low', label: `${t.tabLowStock} (${lowCount})` },
-              { id: 'suppliers', label: t.menuSuppliers },
-            ] as { id: TabId; label: string }[]
-          ).map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setActiveTab(tab.id)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold shrink-0 ${
-                activeTab === tab.id ? 'bg-blue-600 text-white' : 'text-zinc-600 bg-zinc-100'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
+        {/* 3 Big Primary Navigation Tabs (min 44px touch targets) */}
+        <div className="max-w-5xl mx-auto px-3 sm:px-5 pb-2.5 grid grid-cols-3 gap-2">
+          <button
+            type="button"
+            onClick={() => setActiveTab('stock')}
+            className={`min-h-11 rounded-xl font-bold text-sm inline-flex items-center justify-center gap-2 cursor-pointer transition-colors ${
+              activeTab === 'stock'
+                ? 'bg-zinc-900 text-white'
+                : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200'
+            }`}
+          >
+            <Package className="h-4 w-4" />
+            <span>{t.tabStock}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('log')}
+            className={`min-h-11 rounded-xl font-bold text-sm inline-flex items-center justify-center gap-2 cursor-pointer transition-colors ${
+              activeTab === 'log'
+                ? 'bg-zinc-900 text-white'
+                : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200'
+            }`}
+          >
+            <History className="h-4 w-4" />
+            <span className="truncate">{t.tabLog}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('scan')}
+            className={`min-h-11 rounded-xl font-bold text-sm inline-flex items-center justify-center gap-2 cursor-pointer transition-colors ${
+              activeTab === 'scan'
+                ? 'bg-blue-600 text-white'
+                : 'bg-blue-50 text-blue-700 hover:bg-blue-100'
+            }`}
+          >
+            <ScanBarcode className="h-4 w-4" />
+            <span>{t.tabScan}</span>
+          </button>
         </div>
       </header>
 
-      {/* Main Content */}
-      <main className="max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 flex-1 space-y-5">
-        {(activeTab === 'stock' || activeTab === 'low') && (
+      <main className="max-w-5xl w-full mx-auto px-3 sm:px-5 py-4 flex-1 space-y-4">
+        {/* ================= TAB 1: STOCK ================= */}
+        {activeTab === 'stock' && (
           <>
-            {/* Simple Search + Filters Card */}
-            <div className="bg-white border border-zinc-200 rounded-2xl p-4 shadow-xs space-y-3">
-              <div className="flex flex-col sm:flex-row gap-2.5">
-                <div className="relative flex-1">
-                  <Search className="h-4 w-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                    placeholder={t.searchPlaceholder}
-                    className="w-full rounded-xl border border-zinc-300 pl-10 pr-9 py-2.5 text-sm focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15"
-                  />
-                  {search && (
-                    <button
-                      type="button"
-                      onClick={() => setSearch('')}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-zinc-400 hover:text-zinc-700 cursor-pointer"
-                    >
-                      <X className="h-4 w-4" />
-                    </button>
-                  )}
-                </div>
-
-                <select
-                  value={supplierFilter}
-                  onChange={(e) => setSupplierFilter(e.target.value)}
-                  className="rounded-xl border border-zinc-300 bg-white px-3 py-2.5 text-sm text-zinc-800 sm:w-56 focus:outline-none focus:border-blue-600"
+            {/* Brand Tabs: All | Mercedes | Toyota | Other */}
+            <div className="grid grid-cols-4 gap-2">
+              {(
+                [
+                  { id: 'all', label: t.brandAll, count: brandCounts.all },
+                  { id: 'Mercedes', label: t.brandMercedes, count: brandCounts.Mercedes },
+                  { id: 'Toyota', label: t.brandToyota, count: brandCounts.Toyota },
+                  { id: 'General', label: t.brandOther, count: brandCounts.General },
+                ] as { id: BrandFilter; label: string; count: number }[]
+              ).map((b) => (
+                <button
+                  key={b.id}
+                  type="button"
+                  onClick={() => setBrandTab(b.id)}
+                  className={`min-h-11 px-2 rounded-xl border text-xs sm:text-sm font-bold cursor-pointer transition-colors ${
+                    brandTab === b.id
+                      ? 'bg-blue-600 border-blue-600 text-white shadow-xs'
+                      : 'bg-white border-zinc-200 text-zinc-700 hover:bg-zinc-100'
+                  }`}
                 >
-                  <option value="all">
-                    {t.allSuppliers} ({suppliers.length})
-                  </option>
-                  {suppliers.map((s) => (
-                    <option key={s.id} value={s.name}>
-                      {s.is_mercedes ? '★ ' : ''}
-                      {s.name}
+                  {b.label}{' '}
+                  <span className={brandTab === b.id ? 'text-blue-100' : 'text-zinc-400'}>
+                    ({b.count})
+                  </span>
+                </button>
+              ))}
+            </div>
+
+            {/* Big Search Box + Family Dropdown + Low Only Toggle + CSV */}
+            <div className="bg-white border border-zinc-200 rounded-2xl p-3 sm:p-4 shadow-xs space-y-3">
+              <div className="relative">
+                <Search className="h-5 w-5 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder={t.searchPlaceholder}
+                  className="w-full min-h-12 rounded-xl border border-zinc-300 pl-11 pr-10 py-2.5 text-base focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15"
+                />
+                {search && (
+                  <button
+                    type="button"
+                    onClick={() => setSearch('')}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 h-9 w-9 flex items-center justify-center text-zinc-500 hover:text-zinc-900 cursor-pointer"
+                  >
+                    <X className="h-5 w-5" />
+                  </button>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={familyFilter}
+                  onChange={(e) => setFamilyFilter(e.target.value)}
+                  className="flex-1 min-w-44 min-h-11 rounded-xl border border-zinc-300 bg-white px-3 text-sm font-semibold text-zinc-800"
+                >
+                  <option value="all">{t.allFamiliesOption}</option>
+                  {families.map((fam) => (
+                    <option key={fam} value={fam}>
+                      {translateFamily(fam, lang)}
                     </option>
                   ))}
                 </select>
 
                 <button
                   type="button"
+                  onClick={() => setLowOnly((v) => !v)}
+                  className={`min-h-11 px-4 rounded-xl border-2 text-sm font-bold inline-flex items-center gap-2 cursor-pointer transition-colors ${
+                    lowOnly
+                      ? 'bg-red-600 border-red-600 text-white'
+                      : lowCount > 0
+                        ? 'bg-red-50 border-red-300 text-red-700 hover:bg-red-100'
+                        : 'bg-white border-zinc-200 text-zinc-700'
+                  }`}
+                >
+                  <AlertTriangle className="h-4 w-4" />
+                  <span>
+                    {t.lowOnlyToggle} ({lowCount})
+                  </span>
+                </button>
+
+                <button
+                  type="button"
                   onClick={handleExportCsv}
-                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-zinc-200 bg-zinc-50 hover:bg-zinc-100 text-zinc-700 text-sm font-medium shrink-0 cursor-pointer"
+                  className="min-h-11 px-3.5 rounded-xl border border-zinc-200 bg-zinc-50 hover:bg-zinc-100 text-zinc-700 text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <Download className="h-4 w-4" />
                   <span>{t.csv}</span>
                 </button>
               </div>
-
-              {/* Clean Family Pills */}
-              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-                <button
-                  type="button"
-                  onClick={() => setFamilyFilter('all')}
-                  className={`px-3 py-1 rounded-full text-xs font-semibold shrink-0 cursor-pointer transition-colors ${
-                    familyFilter === 'all'
-                      ? 'bg-zinc-900 text-white'
-                      : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200'
-                  }`}
-                >
-                  {t.all} ({items.length})
-                </button>
-                {families
-                  .filter((f) => (familyCounts[f] || 0) > 0 || DEFAULT_FAMILIES.slice(0, 8).includes(f))
-                  .map((fam) => {
-                    const active = familyFilter === fam;
-                    return (
-                      <button
-                        key={fam}
-                        type="button"
-                        onClick={() => setFamilyFilter(active ? 'all' : fam)}
-                        className={`px-3 py-1 rounded-full text-xs font-semibold shrink-0 cursor-pointer transition-colors ${
-                          active
-                            ? 'bg-blue-600 text-white'
-                            : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200'
-                        }`}
-                      >
-                        {translateFamily(fam, lang)} ({familyCounts[fam] || 0})
-                      </button>
-                    );
-                  })}
-              </div>
             </div>
 
-            {/* Instant Check-Before-Buying Banner */}
-            {search.trim() && (
-              <div
-                className={`rounded-2xl border px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-sm ${
-                  matchedTotal > 0
-                    ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
-                    : 'bg-white border-zinc-300 text-zinc-800'
-                }`}
-              >
-                <div className="flex items-center gap-2">
-                  {matchedTotal > 0 ? (
-                    <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0" />
-                  ) : (
-                    <AlertTriangle className="h-5 w-5 text-amber-500 shrink-0" />
-                  )}
-                  {matchedTotal > 0 ? (
-                    <span>
-                      <strong>{t.alreadyInStockVerdict}</strong> {matchedTotal} {t.totalUnitsAcross}{' '}
-                      {filteredItems.length} {t.checkShelvesBeforeBuying}
-                    </span>
-                  ) : (
-                    <span>
-                      {t.nothingMatching} <strong>"{search.trim()}"</strong> {t.safeToOrder}
-                    </span>
-                  )}
-                </div>
-                {filteredItems.length === 0 && (
+            {/* Part Cards / Rows with Big - OUT (Red) and + IN (Green) Buttons */}
+            {loading ? (
+              <div className="py-12 text-center text-sm text-zinc-500">{t.loading}</div>
+            ) : filteredItems.length === 0 ? (
+              <div className="bg-white border border-zinc-200 rounded-2xl p-10 text-center space-y-2">
+                <p className="text-base font-bold text-zinc-800">{t.noItemsMatch}</p>
+                <p className="text-sm text-zinc-500">{t.noItemsHint}</p>
+                {(search || familyFilter !== 'all' || lowOnly || brandTab !== 'all') && (
                   <button
                     type="button"
-                    onClick={() => openNewForm(search.trim())}
-                    className="px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
+                    onClick={() => {
+                      setSearch('');
+                      setFamilyFilter('all');
+                      setLowOnly(false);
+                      setBrandTab('all');
+                    }}
+                    className="mt-2 min-h-11 px-4 rounded-xl border border-zinc-300 text-sm font-bold text-zinc-800 hover:bg-zinc-50 cursor-pointer"
                   >
-                    + {t.addPart} "{search.trim()}"
+                    {t.resetFilters}
                   </button>
                 )}
               </div>
-            )}
-
-            {/* Clean Fyloxa Stock Table */}
-            <div className="bg-white border border-zinc-200 rounded-2xl shadow-xs overflow-hidden">
-              {loading ? (
-                <div className="p-12 text-center text-sm text-zinc-400">{t.loading}</div>
-              ) : filteredItems.length === 0 ? (
-                <div className="p-12 text-center space-y-2">
-                  <p className="text-sm font-semibold text-zinc-700">{t.noItemsMatch}</p>
-                  <p className="text-xs text-zinc-500">{t.noItemsHint}</p>
-                  {(search || familyFilter !== 'all' || supplierFilter !== 'all') && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSearch('');
-                        setFamilyFilter('all');
-                        setSupplierFilter('all');
-                      }}
-                      className="mt-2 px-3.5 py-1.5 rounded-lg border border-zinc-300 text-xs font-semibold text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+            ) : (
+              <div className="space-y-2.5">
+                {filteredItems.map((item) => {
+                  const isLow = item.quantity <= item.min_quantity;
+                  const itemBrand = getItemBrand(item);
+                  return (
+                    <div
+                      key={item.id}
+                      className={`bg-white border rounded-2xl p-3.5 sm:p-4 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                        isLow ? 'border-red-300 bg-red-50/20' : 'border-zinc-200'
+                      }`}
                     >
-                      {t.resetFilters}
-                    </button>
-                  )}
-                </div>
-              ) : (
-                <>
-                  {/* Desktop Table */}
-                  <div className="hidden md:block overflow-x-auto">
-                    <table className="w-full text-sm text-left">
-                      <thead className="bg-zinc-50 border-b border-zinc-200 text-xs font-semibold text-zinc-500">
-                        <tr>
-                          <th className="px-4 py-3">{t.colRef}</th>
-                          <th className="px-4 py-3">{t.colName}</th>
-                          <th className="px-4 py-3">{t.colFamily}</th>
-                          <th className="px-4 py-3">{t.colSupplier}</th>
-                          <th className="px-4 py-3">{t.colShelf}</th>
-                          <th className="px-4 py-3 text-center">{t.colStock}</th>
-                          <th className="px-4 py-3 text-right">{t.colActions}</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-zinc-100">
-                        {filteredItems.map((item) => {
-                          const isOut = item.quantity <= 0;
-                          const isLow = item.quantity > 0 && item.quantity <= item.min_quantity;
-                          return (
-                            <tr key={item.id} className="hover:bg-zinc-50/80 transition-colors">
-                              <td className="px-4 py-3">
-                                {item.sku ? (
-                                  <span className="mono text-xs font-semibold text-zinc-800 bg-zinc-100 px-2 py-1 rounded-md inline-block whitespace-nowrap">
-                                    {item.sku}
-                                  </span>
-                                ) : (
-                                  <span className="text-zinc-300">—</span>
-                                )}
-                                {item.aliases && (
-                                  <div
-                                    className="mono text-[10px] text-zinc-400 mt-1 max-w-44 truncate"
-                                    title={item.aliases}
-                                  >
-                                    ≈ {item.aliases}
-                                  </div>
-                                )}
-                              </td>
-                              <td className="px-4 py-3">
-                                <div className="font-semibold text-zinc-900">{item.name}</div>
-                                {item.notes && (
-                                  <div className="text-xs text-zinc-500 mt-0.5 line-clamp-1">
-                                    {item.notes}
-                                  </div>
-                                )}
-                              </td>
-                              <td className="px-4 py-3 whitespace-nowrap">
-                                <button
-                                  type="button"
-                                  onClick={() => setFamilyFilter(item.category || 'General')}
-                                  className={`px-2 py-0.5 rounded-md text-[11px] font-semibold border cursor-pointer ${
-                                    FAMILY_BADGE[item.category || ''] ||
-                                    'bg-zinc-100 text-zinc-700 border-zinc-200'
-                                  }`}
-                                >
-                                  {translateFamily(item.category || 'General', lang)}
-                                </button>
-                              </td>
-                              <td className="px-4 py-3 whitespace-nowrap text-xs font-medium text-zinc-700">
-                                {item.supplier ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => setSupplierFilter(item.supplier)}
-                                    className="hover:text-blue-600 hover:underline cursor-pointer"
-                                  >
-                                    {item.supplier}
-                                  </button>
-                                ) : (
-                                  <span className="text-zinc-300">—</span>
-                                )}
-                              </td>
-                              <td className="px-4 py-3 whitespace-nowrap">
-                                {item.shelf ? (
-                                  <span className="inline-flex items-center gap-1 mono text-xs font-bold text-zinc-800 bg-zinc-100 px-2 py-0.5 rounded-md">
-                                    <MapPin className="h-3 w-3 text-zinc-400" />
-                                    {item.shelf}
-                                  </span>
-                                ) : (
-                                  <span className="text-zinc-300">—</span>
-                                )}
-                              </td>
-                              <td className="px-4 py-3 whitespace-nowrap">
-                                <div className="flex items-center justify-center gap-2">
-                                  <button
-                                    type="button"
-                                    disabled={item.quantity <= 0}
-                                    onClick={() => handleQtyChange(item, -1)}
-                                    className="h-7 w-7 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-100 disabled:opacity-35 font-semibold cursor-pointer"
-                                  >
-                                    −
-                                  </button>
-                                  <span
-                                    className={`min-w-20 text-center px-2 py-0.5 rounded-full text-xs font-bold mono border ${
-                                      isOut
-                                        ? 'bg-rose-50 text-rose-700 border-rose-200'
-                                        : isLow
-                                          ? 'bg-amber-50 text-amber-800 border-amber-200'
-                                          : 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                    }`}
-                                  >
-                                    {item.quantity} {item.unit}
-                                  </span>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleQtyChange(item, 1)}
-                                    className="h-7 w-7 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-100 font-semibold cursor-pointer"
-                                  >
-                                    +
-                                  </button>
-                                </div>
-                              </td>
-                              <td className="px-4 py-3 whitespace-nowrap text-right">
-                                <div className="inline-flex items-center gap-1">
-                                  <button
-                                    type="button"
-                                    onClick={() => openEditForm(item)}
-                                    className="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 cursor-pointer"
-                                  >
-                                    <Pencil className="h-4 w-4" />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleDelete(item)}
-                                    className="p-1.5 rounded-lg text-zinc-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
-                                  >
-                                    <Trash2 className="h-4 w-4" />
-                                  </button>
-                                </div>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-
-                  {/* Mobile Cards */}
-                  <div className="md:hidden divide-y divide-zinc-100">
-                    {filteredItems.map((item) => {
-                      const isOut = item.quantity <= 0;
-                      const isLow = item.quantity > 0 && item.quantity <= item.min_quantity;
-                      return (
-                        <div key={item.id} className="p-4 space-y-2.5">
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="min-w-0">
-                              <div className="font-semibold text-sm text-zinc-900">{item.name}</div>
-                              <div className="flex flex-wrap items-center gap-1.5 mt-1">
-                                <span
-                                  className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${
-                                    FAMILY_BADGE[item.category || ''] ||
-                                    'bg-zinc-100 text-zinc-700 border-zinc-200'
-                                  }`}
-                                >
-                                  {translateFamily(item.category || 'General', lang)}
-                                </span>
-                                {item.sku && (
-                                  <span className="mono text-[11px] text-zinc-700 bg-zinc-100 px-1.5 py-0.5 rounded">
-                                    {item.sku}
-                                  </span>
-                                )}
-                                {item.shelf && (
-                                  <span className="mono text-[11px] font-bold text-zinc-800 bg-zinc-100 px-1.5 py-0.5 rounded">
-                                    {item.shelf}
-                                  </span>
-                                )}
-                              </div>
-                            </div>
-                            <div className="flex items-center gap-1 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => openEditForm(item)}
-                                className="p-1.5 text-zinc-500"
-                              >
-                                <Pencil className="h-4 w-4" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleDelete(item)}
-                                className="p-1.5 text-zinc-400"
-                              >
-                                <Trash2 className="h-4 w-4" />
-                              </button>
-                            </div>
-                          </div>
-
-                          <div className="flex items-center justify-between pt-1">
-                            <span
-                              className={`text-xs font-semibold px-2 py-0.5 rounded-full ${
-                                isOut
-                                  ? 'bg-rose-50 text-rose-700'
-                                  : isLow
-                                    ? 'bg-amber-50 text-amber-800'
-                                    : 'bg-emerald-50 text-emerald-700'
-                              }`}
+                      {/* Left: Part Info */}
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex items-start justify-between gap-2">
+                          <h3 className="font-bold text-base text-zinc-900 leading-snug">
+                            {item.name}
+                          </h3>
+                          {/* Mobile Edit/Delete */}
+                          <div className="flex sm:hidden items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => openEditForm(item)}
+                              className="h-9 w-9 rounded-lg flex items-center justify-center text-zinc-500 hover:bg-zinc-100"
                             >
-                              {item.supplier || (isOut ? t.outOfStock : t.inStock)}
-                            </span>
-                            <div className="flex items-center gap-2">
-                              <button
-                                type="button"
-                                disabled={item.quantity <= 0}
-                                onClick={() => handleQtyChange(item, -1)}
-                                className="h-8 w-8 rounded-lg border border-zinc-300 bg-white font-semibold disabled:opacity-35"
-                              >
-                                −
-                              </button>
-                              <span className="min-w-14 text-center mono text-sm font-bold">
-                                {item.quantity} {item.unit}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => handleQtyChange(item, 1)}
-                                className="h-8 w-8 rounded-lg border border-zinc-300 bg-white font-semibold"
-                              >
-                                +
-                              </button>
-                            </div>
+                              <Pencil className="h-4 w-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDelete(item)}
+                              className="h-9 w-9 rounded-lg flex items-center justify-center text-zinc-400 hover:text-red-600"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
                           </div>
                         </div>
-                      );
-                    })}
-                  </div>
-                </>
-              )}
-            </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                          {itemBrand !== 'General' && (
+                            <span
+                              className={`px-2 py-0.5 rounded-md font-bold ${
+                                itemBrand === 'Mercedes'
+                                  ? 'bg-zinc-900 text-white'
+                                  : 'bg-red-600 text-white'
+                              }`}
+                            >
+                              {itemBrand}
+                            </span>
+                          )}
+                          {item.sku && (
+                            <span className="mono font-bold text-zinc-800 bg-zinc-100 px-2 py-0.5 rounded-md">
+                              {item.sku}
+                            </span>
+                          )}
+                          {item.shelf && (
+                            <span className="inline-flex items-center gap-1 mono font-bold text-blue-800 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-md">
+                              <MapPin className="h-3 w-3" /> {item.shelf}
+                            </span>
+                          )}
+                          <span className="px-2 py-0.5 rounded-md bg-zinc-100 text-zinc-600 font-medium">
+                            {translateFamily(item.category || 'General', lang)}
+                          </span>
+                          {item.supplier && (
+                            <span className="text-zinc-500 font-medium">{item.supplier}</span>
+                          )}
+                        </div>
+
+                        {item.aliases && (
+                          <div className="mono text-[11px] text-zinc-400 truncate">
+                            ≈ {item.aliases}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Right: Big Qty + Big - OUT (Red) and + IN (Green) Buttons */}
+                      <div className="flex items-center justify-between sm:justify-end gap-2.5 pt-2 sm:pt-0 border-t sm:border-t-0 border-zinc-100 shrink-0">
+                        <div className="text-left sm:text-right min-w-18 pr-1">
+                          <div
+                            className={`text-2xl font-black mono leading-none ${
+                              isLow ? 'text-red-600' : 'text-zinc-900'
+                            }`}
+                          >
+                            {item.quantity}
+                          </div>
+                          <div className="text-[11px] font-semibold text-zinc-500 mt-0.5">
+                            {item.unit} (mín {item.min_quantity})
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => openMoveDialog(item, 'OUT')}
+                            className="min-h-12 px-4 rounded-xl bg-red-600 hover:bg-red-700 active:scale-[0.98] text-white font-extrabold text-sm shadow-xs cursor-pointer"
+                          >
+                            {t.btnOut}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => openMoveDialog(item, 'IN')}
+                            className="min-h-12 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white font-extrabold text-sm shadow-xs cursor-pointer"
+                          >
+                            {t.btnIn}
+                          </button>
+
+                          <div className="hidden sm:flex items-center gap-0.5 ml-1">
+                            <button
+                              type="button"
+                              onClick={() => openEditForm(item)}
+                              title="Edit"
+                              className="h-10 w-10 rounded-xl flex items-center justify-center text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 cursor-pointer"
+                            >
+                              <Pencil className="h-4 w-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDelete(item)}
+                              title="Delete"
+                              className="h-10 w-10 rounded-xl flex items-center justify-center text-zinc-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </>
         )}
 
+        {/* ================= TAB 2: IN / OUT LOG ================= */}
+        {activeTab === 'log' && (
+          <div className="space-y-3">
+            <div className="bg-white border border-zinc-200 rounded-2xl p-3.5 shadow-xs">
+              <div className="relative">
+                <Search className="h-5 w-5 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={logSearch}
+                  onChange={(e) => setLogSearch(e.target.value)}
+                  placeholder={t.logSearchPlaceholder}
+                  className="w-full min-h-11 rounded-xl border border-zinc-300 pl-11 pr-3 py-2 text-sm focus:outline-none focus:border-blue-600"
+                />
+              </div>
+            </div>
+
+            <div className="bg-white border border-zinc-200 rounded-2xl shadow-xs overflow-hidden">
+              {filteredTransactions.length === 0 ? (
+                <div className="p-10 text-center text-sm text-zinc-500">{t.logEmpty}</div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm text-left">
+                    <thead className="bg-zinc-50 border-b border-zinc-200 text-xs font-bold text-zinc-500">
+                      <tr>
+                        <th className="px-4 py-3">{t.colDate}</th>
+                        <th className="px-4 py-3">{t.colName}</th>
+                        <th className="px-4 py-3 text-center">{t.colChange}</th>
+                        <th className="px-4 py-3 text-center">{t.colNewQty}</th>
+                        <th className="px-4 py-3">{t.colPerson}</th>
+                        <th className="px-4 py-3">{t.colJob}</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-zinc-100">
+                      {filteredTransactions.map((tx) => {
+                        const isIn = tx.qty_change > 0;
+                        return (
+                          <tr key={tx.id} className="hover:bg-zinc-50">
+                            <td className="px-4 py-3 text-xs mono text-zinc-500 whitespace-nowrap">
+                              {new Date(tx.created_at).toLocaleString()}
+                            </td>
+                            <td className="px-4 py-3">
+                              <div className="font-semibold text-zinc-900">{tx.item_name}</div>
+                              {tx.item_sku && (
+                                <div className="mono text-[11px] text-zinc-400">{tx.item_sku}</div>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 text-center whitespace-nowrap">
+                              <span
+                                className={`inline-block px-2.5 py-1 rounded-full mono text-xs font-extrabold ${
+                                  isIn
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : 'bg-red-100 text-red-800'
+                                }`}
+                              >
+                                {isIn ? `+${tx.qty_change}` : tx.qty_change}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3 text-center mono font-bold text-zinc-800 whitespace-nowrap">
+                              {tx.qty_after}
+                            </td>
+                            <td className="px-4 py-3 font-medium text-zinc-800 whitespace-nowrap">
+                              {tx.person_name || '—'}
+                            </td>
+                            <td className="px-4 py-3 text-zinc-600">{tx.job_note || '—'}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* ================= TAB 3: SCAN ================= */}
         {activeTab === 'scan' && (
           <ScanPanel
             lang={lang}
@@ -870,29 +779,16 @@ export default function App() {
             families={families}
             suppliers={suppliers}
             onSaved={loadData}
-            onOpenSettings={() => setActiveTab('suppliers')}
-          />
-        )}
-
-        {activeTab === 'suppliers' && (
-          <SuppliersPanel
-            lang={lang}
-            suppliers={suppliers}
-            meta={meta}
-            onSelectSupplier={(supName) => {
-              setSupplierFilter(supName);
-              setActiveTab('stock');
-            }}
-            onChanged={loadData}
+            onOpenSettings={() => setSettingsOpen(true)}
           />
         )}
       </main>
 
-      {/* Fyloxa Footer */}
-      <footer className="border-t border-zinc-200 bg-white mt-8">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-3 text-xs text-zinc-500">
+      {/* Clean Minimal Footer */}
+      <footer className="border-t border-zinc-200 bg-white mt-6">
+        <div className="max-w-5xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500">
           <div className="flex items-center gap-2">
-            <span className="font-semibold text-zinc-900">© 2026 Fyloxa</span>
+            <span className="font-bold text-zinc-900">Fyloxa</span>
             <span>·</span>
             <a
               href="https://www.fyloxa.com/"
@@ -902,85 +798,162 @@ export default function App() {
             >
               fyloxa.com
             </a>
-            <span className="hidden sm:inline">·</span>
-            <span className="hidden sm:inline-flex items-center gap-1">
-              <Smartphone className="h-3.5 w-3.5" />
-              <span className="mono">{meta?.networkUrls?.[0] || 'http://localhost:3000'}</span>
-            </span>
           </div>
-          <div className="flex items-center gap-4">
-            <span>
-              {t.showing} {filteredItems.length} {t.of} {items.length} {t.parts}
-            </span>
-            {hasSampleItems && (
-              <button
-                type="button"
-                onClick={async () => {
-                  if (!window.confirm(t.confirmClearSamples)) return;
-                  await api.clearSample();
-                  await loadData();
-                  notify(t.clearSamples);
-                }}
-                className="text-rose-600 hover:underline font-medium cursor-pointer"
-              >
-                {t.clearSamples}
-              </button>
-            )}
+          <div className="inline-flex items-center gap-1.5">
+            <Smartphone className="h-3.5 w-3.5" />
+            <span className="mono">{meta?.networkUrls?.[0] || 'http://localhost:3000'}</span>
           </div>
         </div>
       </footer>
 
-      {/* Simple Add / Edit Part Modal */}
+      {/* ================= MOVEMENT DIALOG (- OUT / + IN) ================= */}
+      {moveDialog && (
+        <div className="fixed inset-0 z-50 bg-zinc-950/60 flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="bg-white rounded-t-2xl sm:rounded-2xl w-full max-w-md shadow-2xl overflow-hidden">
+            <div
+              className={`px-5 py-4 flex items-center justify-between text-white ${
+                moveDialog.mode === 'OUT' ? 'bg-red-600' : 'bg-emerald-600'
+              }`}
+            >
+              <div>
+                <h2 className="font-extrabold text-base">
+                  {moveDialog.mode === 'OUT' ? t.moveOutTitle : t.moveInTitle}
+                </h2>
+                <p className="text-xs text-white/90 mt-0.5 truncate max-w-72">
+                  {moveDialog.item.name} (Stock: {moveDialog.item.quantity} {moveDialog.item.unit})
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMoveDialog(null)}
+                className="h-10 w-10 rounded-xl bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form onSubmit={submitMovement} className="p-5 space-y-4">
+              {/* Big Touch Quantity Stepper */}
+              <div>
+                <label className="block text-xs font-bold text-zinc-600 uppercase mb-2">
+                  {t.qtyLabel}
+                </label>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setMoveQty((q) => Math.max(1, q - 1))}
+                    className="h-14 w-16 rounded-xl border-2 border-zinc-300 bg-zinc-50 hover:bg-zinc-100 text-2xl font-black cursor-pointer"
+                  >
+                    −
+                  </button>
+                  <input
+                    type="number"
+                    min={1}
+                    value={moveQty}
+                    onChange={(e) => setMoveQty(Math.max(1, Number(e.target.value) || 1))}
+                    className="flex-1 h-14 rounded-xl border-2 border-zinc-300 text-center text-2xl font-black mono focus:outline-none focus:border-blue-600"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setMoveQty((q) => q + 1)}
+                    className="h-14 w-16 rounded-xl border-2 border-zinc-300 bg-zinc-50 hover:bg-zinc-100 text-2xl font-black cursor-pointer"
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
+
+              {outExceedsStock && (
+                <div className="rounded-xl bg-amber-50 border-2 border-amber-400 p-3 flex items-start gap-2 text-xs font-bold text-amber-950">
+                  <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+                  <span>{t.outExceedsWarning}</span>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-bold text-zinc-700 mb-1">
+                  {t.yourNameLabel}
+                </label>
+                <input
+                  type="text"
+                  value={movePerson}
+                  onChange={(e) => setMovePerson(e.target.value)}
+                  placeholder={t.yourNamePlaceholder}
+                  className="w-full min-h-12 rounded-xl border border-zinc-300 px-3.5 py-2.5 text-base focus:outline-none focus:border-blue-600"
+                />
+              </div>
+
+              {moveDialog.mode === 'OUT' && (
+                <div>
+                  <label className="block text-xs font-bold text-zinc-700 mb-1">
+                    {t.carJobLabel}
+                  </label>
+                  <input
+                    type="text"
+                    value={moveNote}
+                    onChange={(e) => setMoveNote(e.target.value)}
+                    placeholder={t.carJobPlaceholder}
+                    className="w-full min-h-12 rounded-xl border border-zinc-300 px-3.5 py-2.5 text-base focus:outline-none focus:border-blue-600"
+                  />
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={moveBusy}
+                className={`w-full min-h-14 rounded-xl text-white font-extrabold text-base shadow-sm cursor-pointer ${
+                  moveDialog.mode === 'OUT'
+                    ? 'bg-red-600 hover:bg-red-700'
+                    : 'bg-emerald-600 hover:bg-emerald-700'
+                }`}
+              >
+                {moveBusy
+                  ? t.saving
+                  : moveDialog.mode === 'OUT'
+                    ? `${t.confirmOut} (−${moveQty})`
+                    : `${t.confirmIn} (+${moveQty})`}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ================= QUICK ADD / EDIT PART DIALOG ================= */}
       {formOpen && (
-        <div className="fixed inset-0 z-50 bg-zinc-950/50 backdrop-blur-[1px] flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white border border-zinc-200 rounded-2xl w-full max-w-lg shadow-xl my-auto max-h-[92vh] flex flex-col overflow-hidden">
+        <div className="fixed inset-0 z-50 bg-zinc-950/60 flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto">
+          <div className="bg-white rounded-t-2xl sm:rounded-2xl w-full max-w-lg shadow-2xl max-h-[92vh] flex flex-col overflow-hidden">
             <div className="px-5 py-4 border-b border-zinc-200 flex items-center justify-between shrink-0">
-              <h2 className="font-bold text-base text-zinc-900">
+              <h2 className="font-extrabold text-base text-zinc-900">
                 {editingItem ? t.editPartTitle : t.addPartTitle}
               </h2>
               <button
                 type="button"
                 onClick={() => setFormOpen(false)}
-                className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100 cursor-pointer"
+                className="h-10 w-10 rounded-xl hover:bg-zinc-100 flex items-center justify-center text-zinc-500 cursor-pointer"
               >
-                <X className="h-4 w-4" />
+                <X className="h-5 w-5" />
               </button>
             </div>
 
-            <form onSubmit={handleFormSubmit} className="p-5 space-y-3.5 overflow-y-auto">
-              {/* Built-in Photo AI / Barcode Scan */}
-              <label className="flex items-center justify-center gap-2 w-full px-3.5 py-2.5 rounded-xl bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-700 text-xs sm:text-sm font-semibold cursor-pointer">
-                <Camera className="h-4 w-4" />
-                <span>{fBusy ? t.scanningLabel : t.scanBarcodeBtn}</span>
-                <input
-                  type="file"
-                  accept="image/*"
-                  capture="environment"
-                  onChange={handleFormPhotoScan}
-                  disabled={fBusy}
-                  className="hidden"
-                />
-              </label>
-              <div id="fyloxa-form-decoder" className="hidden" />
-
-              {fNote && (
-                <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-2 text-xs font-medium text-emerald-800">
-                  {fNote}
-                </div>
-              )}
-
+            <form onSubmit={submitQuickForm} className="p-5 space-y-3.5 overflow-y-auto">
               {fDups.length > 0 && (
-                <div className="rounded-xl bg-amber-50 border border-amber-300 p-3 text-xs space-y-1.5">
-                  <div className="font-bold text-amber-900">{t.similarExists}</div>
+                <div className="rounded-xl bg-amber-50 border-2 border-amber-400 p-3 text-xs space-y-1.5">
+                  <div className="font-bold text-amber-950 flex items-center gap-1.5">
+                    <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
+                    {t.similarExists}
+                  </div>
                   {fDups.slice(0, 2).map((d) => (
-                    <div key={d.id} className="flex items-center justify-between gap-2 bg-white px-2.5 py-1.5 rounded-lg border border-amber-200">
+                    <div
+                      key={d.id}
+                      className="flex items-center justify-between gap-2 bg-white px-3 py-2 rounded-lg border border-amber-200"
+                    >
                       <span className="truncate">
                         <strong>{d.name}</strong> ({d.sku || '—'}) · {d.quantity} {d.unit}
                       </span>
                       <button
                         type="button"
                         onClick={() => openEditForm(d)}
-                        className="text-blue-600 font-semibold hover:underline shrink-0 cursor-pointer"
+                        className="text-blue-600 font-bold hover:underline shrink-0 cursor-pointer"
                       >
                         {t.editInstead}
                       </button>
@@ -989,66 +962,114 @@ export default function App() {
                 </div>
               )}
 
-              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
-                <div className="sm:col-span-8">
-                  <label className="block text-xs font-semibold text-zinc-700 mb-1">
-                    {t.refLabel}
-                  </label>
-                  <div className="flex gap-1.5">
-                    <input
-                      type="text"
-                      value={fSku}
-                      onChange={(e) => setFSku(e.target.value)}
-                      placeholder={t.refPlaceholder}
-                      className="flex-1 rounded-xl border border-zinc-300 px-3 py-2 text-sm mono focus:outline-none focus:border-blue-600"
-                    />
+              {/* Brand Toggle: Mercedes / Toyota / Other */}
+              <div>
+                <label className="block text-xs font-bold text-zinc-700 mb-1.5">
+                  {t.vehicleBrandLabel}
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  {(
+                    [
+                      { id: 'Mercedes', label: t.brandMercedes },
+                      { id: 'Toyota', label: t.brandToyota },
+                      { id: 'General', label: t.brandOther },
+                    ] as { id: VehicleBrand; label: string }[]
+                  ).map((b) => (
                     <button
+                      key={b.id}
                       type="button"
-                      disabled={fBusy || !fSku.trim()}
-                      onClick={handleFormDetect}
-                      className="px-3 py-2 rounded-xl border border-zinc-300 bg-zinc-50 hover:bg-zinc-100 disabled:opacity-40 text-xs font-semibold text-zinc-700 cursor-pointer shrink-0"
+                      onClick={() => {
+                        setFBrand(b.id);
+                        if (!editingItem && b.id === 'Toyota') {
+                          setFSupplier('Toyota Oficial / Recambios');
+                        } else if (!editingItem && b.id === 'Mercedes') {
+                          setFSupplier('MB Motors S.A');
+                        }
+                      }}
+                      className={`min-h-11 rounded-xl border text-sm font-bold cursor-pointer ${
+                        fBrand === b.id
+                          ? 'bg-blue-600 border-blue-600 text-white'
+                          : 'bg-white border-zinc-300 text-zinc-700'
+                      }`}
                     >
-                      {t.detectBtn}
+                      {b.label}
                     </button>
-                  </div>
+                  ))}
                 </div>
-                <div className="sm:col-span-4">
-                  <label className="block text-xs font-semibold text-zinc-700 mb-1">
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-zinc-700 mb-1">{t.colName} *</label>
+                <input
+                  type="text"
+                  required
+                  autoFocus
+                  value={fName}
+                  onChange={(e) => setFName(e.target.value)}
+                  placeholder={t.productNamePlaceholder}
+                  className="w-full min-h-11 rounded-xl border border-zinc-300 px-3.5 py-2 text-base font-medium focus:outline-none focus:border-blue-600"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-zinc-700 mb-1">{t.colRef}</label>
+                  <input
+                    type="text"
+                    value={fSku}
+                    onChange={(e) => setFSku(e.target.value)}
+                    placeholder="A 654 180 11 00"
+                    className="w-full min-h-11 rounded-xl border border-zinc-300 px-3 py-2 text-sm mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-zinc-700 mb-1">
                     {t.shelfLabel}
                   </label>
                   <input
                     type="text"
                     value={fShelf}
                     onChange={(e) => setFShelf(e.target.value)}
-                    placeholder="FLT-1"
-                    className="w-full rounded-xl border border-zinc-300 px-3 py-2 text-sm mono uppercase font-bold focus:outline-none focus:border-blue-600"
+                    placeholder="FLT-1 / TOY-1"
+                    className="w-full min-h-11 rounded-xl border border-zinc-300 px-3 py-2 text-sm mono uppercase font-bold"
                   />
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-zinc-700 mb-1">
-                  {t.productNameLabel}
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={fName}
-                  onChange={(e) => setFName(e.target.value)}
-                  placeholder={t.productNamePlaceholder}
-                  className="w-full rounded-xl border border-zinc-300 px-3 py-2 text-sm font-medium focus:outline-none focus:border-blue-600"
-                />
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-zinc-700 mb-1">{t.qtyLabel}</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={fQty}
+                    onChange={(e) => setFQty(e.target.value)}
+                    className="w-full min-h-11 rounded-xl border border-zinc-300 px-3 py-2 text-base mono font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-zinc-700 mb-1">
+                    {t.minStockLabel}
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={fMinQty}
+                    onChange={(e) => setFMinQty(e.target.value)}
+                    className="w-full min-h-11 rounded-xl border border-zinc-300 px-3 py-2 text-base mono"
+                  />
+                </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                  <label className="block text-xs font-bold text-zinc-700 mb-1">
                     {t.familyField}
                   </label>
                   <select
                     value={fFamily}
                     onChange={(e) => setFFamily(e.target.value)}
-                    className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm focus:outline-none focus:border-blue-600"
+                    className="w-full min-h-11 rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm font-medium"
                   >
                     {families.map((fam) => (
                       <option key={fam} value={fam}>
@@ -1058,13 +1079,13 @@ export default function App() {
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                  <label className="block text-xs font-bold text-zinc-700 mb-1">
                     {t.supplierField}
                   </label>
                   <select
                     value={fSupplier}
                     onChange={(e) => setFSupplier(e.target.value)}
-                    className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm focus:outline-none focus:border-blue-600"
+                    className="w-full min-h-11 rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm font-medium"
                   >
                     <option value="">{t.selectSupplier}</option>
                     {suppliers.map((s) => (
@@ -1077,84 +1098,20 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-zinc-700 mb-1">
-                    {t.qtyLabel}
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={fQty}
-                    onChange={(e) => setFQty(e.target.value)}
-                    className="w-full rounded-xl border border-zinc-300 px-3 py-2 text-sm mono font-bold focus:outline-none focus:border-blue-600"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-zinc-700 mb-1">
-                    {t.minStockLabel}
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={fMinQty}
-                    onChange={(e) => setFMinQty(e.target.value)}
-                    className="w-full rounded-xl border border-zinc-300 px-3 py-2 text-sm mono focus:outline-none focus:border-blue-600"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-zinc-700 mb-1">
-                    {t.unitLabel}
-                  </label>
-                  <input
-                    type="text"
-                    value={fUnit}
-                    onChange={(e) => setFUnit(e.target.value)}
-                    className="w-full rounded-xl border border-zinc-300 px-3 py-2 text-sm focus:outline-none focus:border-blue-600"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-zinc-700 mb-1">
-                  {t.crossRefsField}
-                </label>
-                <input
-                  type="text"
-                  value={fAliases}
-                  onChange={(e) => setFAliases(e.target.value)}
-                  placeholder="A 654 180 11 00, F 026 407 268, HU 6020 z"
-                  className="w-full rounded-xl border border-zinc-300 px-3 py-2 text-xs mono focus:outline-none focus:border-blue-600"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-zinc-700 mb-1">
-                  {t.notesLabel}
-                </label>
-                <input
-                  type="text"
-                  value={fNotes}
-                  onChange={(e) => setFNotes(e.target.value)}
-                  placeholder={t.notesPlaceholder}
-                  className="w-full rounded-xl border border-zinc-300 px-3 py-2 text-sm focus:outline-none focus:border-blue-600"
-                />
-              </div>
-
-              <div className="flex justify-end gap-2 pt-3 border-t border-zinc-100">
+              <div className="flex gap-2 pt-2">
                 <button
                   type="button"
                   onClick={() => setFormOpen(false)}
-                  className="px-4 py-2 rounded-xl border border-zinc-200 text-zinc-700 text-sm font-semibold hover:bg-zinc-50 cursor-pointer"
+                  className="flex-1 min-h-12 rounded-xl border border-zinc-300 text-zinc-700 font-bold text-sm cursor-pointer"
                 >
                   {t.cancel}
                 </button>
                 <button
                   type="submit"
                   disabled={fBusy}
-                  className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold cursor-pointer"
+                  className="flex-1 min-h-12 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-extrabold text-sm cursor-pointer"
                 >
-                  {fBusy ? t.saving : editingItem ? t.saveChanges : t.addPart}
+                  {fBusy ? t.saving : editingItem ? t.saveChanges : t.save}
                 </button>
               </div>
             </form>
@@ -1162,8 +1119,42 @@ export default function App() {
         </div>
       )}
 
+      {/* ================= GEAR MODAL: SUPPLIERS & AI KEYS ================= */}
+      {settingsOpen && (
+        <div className="fixed inset-0 z-50 bg-zinc-950/60 flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <div className="bg-zinc-50 rounded-2xl w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden shadow-2xl border border-zinc-200">
+            <div className="px-5 py-4 bg-white border-b border-zinc-200 flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2 font-extrabold text-base text-zinc-900">
+                <Settings className="h-5 w-5 text-blue-600" />
+                <span>{t.suppliersTitle}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(false)}
+                className="h-10 w-10 rounded-xl hover:bg-zinc-100 flex items-center justify-center text-zinc-500 cursor-pointer"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="p-4 sm:p-5 overflow-y-auto">
+              <SuppliersPanel
+                lang={lang}
+                suppliers={suppliers}
+                meta={meta}
+                onSelectSupplier={(supName) => {
+                  setSearch(supName);
+                  setSettingsOpen(false);
+                  setActiveTab('stock');
+                }}
+                onChanged={loadData}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
       {toast && (
-        <div className="fixed bottom-5 right-5 z-50 bg-zinc-900 text-white text-xs font-semibold px-4 py-2.5 rounded-xl shadow-lg">
+        <div className="fixed bottom-5 right-5 z-50 bg-zinc-900 text-white text-sm font-bold px-4 py-3 rounded-xl shadow-lg">
           {toast}
         </div>
       )}

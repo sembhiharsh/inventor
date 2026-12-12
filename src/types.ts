@@ -1,3 +1,5 @@
+export type VehicleBrand = 'Mercedes' | 'Toyota' | 'General';
+
 export interface Supplier {
   id: number;
   code: string;
@@ -13,6 +15,7 @@ export interface Item {
   aliases?: string;
   sku: string;
   barcode: string;
+  brand?: VehicleBrand;
   category: string;
   shelf: string;
   supplier: string;
@@ -23,6 +26,22 @@ export interface Item {
   notes: string;
   is_sample?: number;
   updated_at?: string;
+}
+
+export interface Transaction {
+  id: number;
+  item_id: number | null;
+  item_name: string;
+  item_sku?: string;
+  item_shelf?: string;
+  item_brand?: string;
+  item_unit?: string;
+  action: 'IN' | 'OUT' | string;
+  qty_change: number;
+  qty_after: number;
+  person_name: string;
+  job_note: string;
+  created_at: string;
 }
 
 export interface MetaInfo {
@@ -43,6 +62,7 @@ export interface ScanResult {
   needsApiKey?: boolean;
   reference: string;
   compactCode: string;
+  vehicle_brand?: VehicleBrand;
   brand?: string;
   cross_refs?: string[];
   isMercedes: boolean;

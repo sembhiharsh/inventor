@@ -212,6 +212,8 @@ export function SuppliersPanel({
               </label>
               <input
                 type="password"
+                name="fyloxa_gemini_api_key"
+                autoComplete="new-password"
                 value={geminiKey}
                 onChange={(e) => setGeminiKey(e.target.value)}
                 placeholder={meta?.hasGeminiKey ? '•••••••• (saved)' : 'AIza... / AQ....'}
@@ -226,6 +228,8 @@ export function SuppliersPanel({
               </label>
               <input
                 type="password"
+                name="fyloxa_grok_api_key"
+                autoComplete="new-password"
                 value={grokKey}
                 onChange={(e) => setGrokKey(e.target.value)}
                 placeholder={meta?.hasGrokKey ? '•••••••• (saved)' : 'xai-...'}

@@ -271,6 +271,32 @@ function getLangName(lang) {
   return 'English';
 }
 
+function detectBrandFromCode(code, supplier = '', name = '') {
+  const c = String(code || '').trim().toUpperCase();
+  const sup = String(supplier || '').toLowerCase();
+  const nm = String(name || '').toLowerCase();
+  if (
+    sup.includes('mb motors') ||
+    sup.includes('stern') ||
+    nm.includes('mercedes') ||
+    /^A\s?\d{3}\s?\d{3}/.test(c) ||
+    /^N\s?\d{6}/.test(c)
+  ) {
+    return 'Mercedes';
+  }
+  if (
+    sup.includes('toyota') ||
+    nm.includes('toyota') ||
+    nm.includes('lexus') ||
+    /^(90915|17801|87139|04465|04466|08880|23390|15601)[-\s]?[A-Z0-9]{4,}/i.test(c)
+  ) {
+    return 'Toyota';
+  }
+  return 'General';
+}
+
+let geminiSearchGroundedAllowed = true;
+
 async function callGemini({ geminiKey, prompt, imageBase64, mimeType, useGoogleSearch }) {
   const parts = [{ text: prompt }];
   if (imageBase64) {
@@ -278,8 +304,9 @@ async function callGemini({ geminiKey, prompt, imageBase64, mimeType, useGoogleS
     parts.push({ inline_data: { mime_type: mimeType || 'image/jpeg', data: cleanBase64 } });
   }
 
-  // Try grounded Google Search first if requested, then gracefully fall back to standard free-tier models
-  const attempts = useGoogleSearch
+  // Only attempt google_search grounding if it hasn't already hit free-tier 429; avoids slow retries on photo scans
+  const trySearch = Boolean(useGoogleSearch && geminiSearchGroundedAllowed && !imageBase64);
+  const attempts = trySearch
     ? [
         { model: 'gemini-2.5-flash', search: true },
         { model: 'gemini-2.5-flash', search: false },
@@ -326,8 +353,10 @@ async function callGemini({ geminiKey, prompt, imageBase64, mimeType, useGoogleS
     }
 
     const errText = await resp.text();
+    if (attempt.search && (resp.status === 429 || resp.status === 403)) {
+      geminiSearchGroundedAllowed = false;
+    }
     lastError = new Error(`Gemini API (${resp.status}, ${attempt.model}): ${errText.slice(0, 200)}`);
-    // Fall back on 429 (quota on search grounding or model), 403, 404, 400
     if (![400, 403, 404, 429].includes(resp.status)) break;
   }
 
@@ -396,39 +425,36 @@ async function identifyWithAI({ imageBase64 = '', mimeType = 'image/jpeg', code 
   // Fetch web snippets when we have a code so BOTH Grok and Gemini have live internet data
   const webSnippets = code ? await searchWebForCode(decodedHint?.formattedOem || code, Boolean(decodedHint?.isMercedes)) : [];
 
-  const prompt = `You are an expert multi-brand automotive workshop parts & cross-reference specialist (Mercedes-Benz, Bosch, Mann-Filter, Mahle, Brembo, TRW, Valeo, Febi, SKF, VW/Audi, BMW, Michelin, Pirelli, Continental, etc.).
-${imageBase64 ? 'Look carefully at this photo of a car part box, aftermarket sticker, Mercedes-Benz label, barcode, or tire sidewall.' : ''}
+  const prompt = `You are an expert multi-brand automotive workshop parts & cross-reference specialist (Mercedes-Benz, Toyota, Bosch, Mann-Filter, Mahle, Brembo, TRW, Valeo, Febi, SKF, Michelin, Pirelli, etc.).
+${imageBase64 ? 'CAREFULLY READ ALL VISIBLE TEXT on this photo (brand, part number, English/Spanish/German/Japanese product description like "Luftfilter", "Filtro de aire", "Oil Filter", "AdBlue", "5W-30", "225/45 R18", "Mercedes-Benz", "Toyota", "Bosch", etc.). Even if there is NO barcode or only part of a label, read the printed product name OR visually identify the car part/bottle/filter/tire in the photo!' : ''}
 ${code ? `The scanned barcode / part reference code is: "${code}"${decodedHint?.isMercedes ? ` (Mercedes OEM format: "${decodedHint.formattedOem}")` : ''}.` : ''}
 ${webSnippets.length > 0 ? `Live internet search results for this code:\n${webSnippets.map((s, i) => `${i + 1}. ${s}`).join('\n')}` : ''}
 
 IMPORTANT RULES:
-1. NOT every part uses Mercedes OEM numbers — only genuine Mercedes-Benz parts (bought from MB Motors S.A or STERN MOTOR) use A.../N.../B... references. Bosch, Mann, Mahle, Brembo, Valeo, Febi, VW, BMW, Michelin, etc. all have THEIR OWN reference numbers!
-2. Identify the exact brand & real product for this code (using the web results above and your parts catalog knowledge).
-3. Find the EQUIVALENT / CROSS-REFERENCE numbers across brands!
-   - If the scanned code is aftermarket (e.g. Bosch F 026 407 268 or Mann HU 6020 z or Bosch 0 986 494 661), include its equivalent OEM reference(s) (especially Mercedes OEM A... if it fits Mercedes, or VW/BMW OEM) and major aftermarket equivalents in "cross_refs".
-   - If the scanned code is Mercedes OEM (e.g. A 654 180 11 00), include its common Bosch / Mann / Mahle / Brembo equivalent numbers in "cross_refs".
-4. Pick the right supplier from our workshop supplier list ONLY when it truly matches the brand:
-   - Genuine Mercedes-Benz OEM parts -> "MB Motors S.A"
-   - Bosch aftermarket parts -> "AD BOSCH RECANVIS, S.L."
-   - Tires (Michelin, Pirelli, Continental, Bridgestone, Hankook, etc.) -> "Nex Tyres S.L"
-   - Paint / body refinish -> "Suministros Del Color Refinish S.L"
-   - General aftermarket (Mann, Mahle, Brembo, TRW, Febi, Valeo, Castrol) -> "AICRAG" or "AD BOSCH RECANVIS, S.L."
-   - VW / Audi / Seat / Skoda OEM -> "Volkswagen Group España Distribucion S.A."
-   - BMW / MINI OEM -> "QUADIS MUNICH"
-   - Oils / AdBlue / general consumables -> "Euma Pro 2020 S.L.U"
+1. ALWAYS return a clear, specific "product_name" in ${langName} — NEVER leave "product_name" blank! Translate German/English/Japanese label text into natural ${langName} (keeping specs like 5W-30, 225/45 R18, OM654, W205, Hybrid).
+2. Classify "vehicle_brand" as strictly one of: "Mercedes", "Toyota", or "General" (use "Mercedes" if it is a Mercedes-Benz part or fits Mercedes; "Toyota" if it is a Toyota/Lexus part or fits Toyota; otherwise "General").
+3. Find EQUIVALENT / CROSS-REFERENCE numbers across brands (e.g., Bosch/Mann/Mahle/Brembo <-> Mercedes or Toyota OEM) in "cross_refs".
+4. Pick the right supplier ONLY when it matches the brand:
+   - Genuine Mercedes-Benz OEM -> "MB Motors S.A"
+   - Genuine Toyota OEM -> "Toyota Oficial / Recambios"
+   - Bosch aftermarket -> "AD BOSCH RECANVIS, S.L."
+   - Tires -> "Nex Tyres S.L"
+   - Paint / refinish -> "Suministros Del Color Refinish S.L"
+   - General aftermarket (Mann, Mahle, Brembo, TRW, Valeo, Febi) -> "AICRAG"
+   - Oils / AdBlue / consumables -> "Euma Pro 2020 S.L.U"
    Available suppliers: ${supplierNames.join(', ')}
 
-Write "product_name" clearly in ${langName} (include the brand and key specs like 5W-30, 225/45 R18, OM654, W205).
 Respond with ONLY a raw JSON object (no markdown, no explanation) with these exact keys:
 {
-  "reference": "exact primary reference code of this scanned brand (e.g. 0 986 494 661 or HU 6020 z or A 205 885 01 23)",
-  "brand": "manufacturer name (e.g. Bosch, Mann-Filter, Mercedes-Benz, Brembo, Michelin)",
-  "product_name": "exact clear product name in ${langName}",
-  "cross_refs": ["list of 1 to 6 real equivalent OEM / aftermarket reference codes for the exact same part, e.g. A 000 420 67 00, P 50 120 — empty array if unsure"],
-  "category": "pick the single best matching family from this exact list: ${DEFAULT_FAMILIES.join(', ')}",
+  "reference": "exact primary reference code / OEM number / tire size / barcode visible on label (empty string if none visible)",
+  "vehicle_brand": "Mercedes" | "Toyota" | "General",
+  "brand": "manufacturer name (e.g. Mercedes-Benz, Toyota, Bosch, Mann-Filter, Brembo, Michelin)",
+  "product_name": "REQUIRED clear product name in ${langName}",
+  "cross_refs": ["1 to 6 real equivalent OEM / aftermarket reference codes if known, else []"],
+  "category": "pick the single best matching family from: ${DEFAULT_FAMILIES.join(', ')}",
   "supplier": "best matching supplier from the list above, or empty string",
   "quantity": 1,
-  "notes": "short helpful note (compatible cars/engines, dimensions, or specs)"
+  "notes": "short helpful note (compatible cars/engines, viscosity, dimensions)"
 }`;
 
   const useGrokFirst = preferred === 'grok' || (!geminiKey && Boolean(grokKey));
@@ -484,8 +510,20 @@ app.get('/api/meta', (req, res) => {
 
 app.post('/api/settings/ai', (req, res) => {
   const { geminiKey, grokKey, preferredAi } = req.body || {};
-  if (geminiKey !== undefined) setSetting('gemini_api_key', geminiKey);
-  if (grokKey !== undefined) setSetting('grok_api_key', grokKey);
+  if (geminiKey !== undefined) {
+    const clean = String(geminiKey).trim();
+    if (clean.length > 0 && clean.length < 15) {
+      return res.status(400).json({ error: 'Gemini API key looks too short/invalid.' });
+    }
+    setSetting('gemini_api_key', clean);
+  }
+  if (grokKey !== undefined) {
+    const clean = String(grokKey).trim();
+    if (clean.length > 0 && clean.length < 15) {
+      return res.status(400).json({ error: 'Grok API key looks too short/invalid.' });
+    }
+    setSetting('grok_api_key', clean);
+  }
   if (preferredAi && ['auto', 'gemini', 'grok'].includes(preferredAi)) {
     setSetting('preferred_ai', preferredAi);
   }
@@ -595,9 +633,19 @@ app.get('/api/barcode/lookup', async (req, res) => {
       : 'Mercedes OEM Parts'
     : 'General';
 
+  const detectedVehicleBrand =
+    ['Mercedes', 'Toyota', 'General'].includes(aiResult?.parsed?.vehicle_brand)
+      ? aiResult.parsed.vehicle_brand
+      : detectBrandFromCode(
+          aiResult?.parsed?.reference || decoded.formattedOem || code,
+          aiResult?.parsed?.supplier || decoded.suggestedSupplier,
+          aiResult?.parsed?.product_name || ''
+        );
+
   res.json({
     ...decoded,
     reference: aiResult?.parsed?.reference || decoded.formattedOem || code,
+    vehicle_brand: detectedVehicleBrand,
     brand: aiResult?.parsed?.brand || (decoded.isMercedes ? 'Mercedes-Benz' : ''),
     cross_refs: crossRefs,
     aiUsed: Boolean(aiResult),
@@ -666,6 +714,15 @@ app.post('/api/ai/scan-label', async (req, res) => {
     }
   }
 
+  const detectedVehicleBrand =
+    ['Mercedes', 'Toyota', 'General'].includes(aiResult?.parsed?.vehicle_brand)
+      ? aiResult.parsed.vehicle_brand
+      : detectBrandFromCode(
+          decoded.formattedOem || rawRef,
+          aiResult?.parsed?.supplier || decoded.suggestedSupplier,
+          aiResult?.parsed?.product_name || ''
+        );
+
   res.json({
     aiUsed: Boolean(aiResult),
     aiProvider: aiResult?.provider || null,
@@ -673,6 +730,7 @@ app.post('/api/ai/scan-label', async (req, res) => {
     needsApiKey: Boolean(!aiResult && !aiError),
     reference: decoded.formattedOem || rawRef,
     compactCode: decoded.compactCode,
+    vehicle_brand: detectedVehicleBrand,
     brand: aiResult?.parsed?.brand || (decoded.isMercedes ? 'Mercedes-Benz' : ''),
     cross_refs: crossRefs,
     isMercedes: decoded.isMercedes,
@@ -721,17 +779,22 @@ app.post('/api/items', (req, res) => {
     db.prepare('INSERT OR IGNORE INTO suppliers (name) VALUES (?)').run(supplier);
   }
 
+  const vehicleBrand = ['Mercedes', 'Toyota', 'General'].includes(b.brand)
+    ? b.brand
+    : detectBrandFromCode(b.sku, supplier, b.name);
+
   const info = db
     .prepare(`
       INSERT INTO items (
-        name, aliases, sku, barcode, category, shelf, supplier, quantity, min_quantity, unit, unit_cost, notes, is_sample, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+        name, aliases, sku, barcode, brand, category, shelf, supplier, quantity, min_quantity, unit, unit_cost, notes, is_sample, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
     `)
     .run(
       String(b.name).trim(),
       String(b.aliases || '').trim(),
       String(b.sku || '').trim(),
       String(b.barcode || b.sku || '').trim(),
+      vehicleBrand,
       String(b.category || 'General').trim() || 'General',
       String(b.shelf || '').trim().toUpperCase(),
       supplier,
@@ -745,6 +808,20 @@ app.post('/api/items', (req, res) => {
     );
 
   const created = db.prepare('SELECT * FROM items WHERE id = ?').get(info.lastInsertRowid);
+  if (created && created.quantity > 0) {
+    db.prepare(`
+      INSERT INTO transactions (item_id, item_name, action, qty_change, qty_after, person_name, job_note, created_at)
+      VALUES (?, ?, 'IN', ?, ?, ?, ?, ?)
+    `).run(
+      created.id,
+      created.name,
+      created.quantity,
+      created.quantity,
+      String(b.person || b.person_name || '').trim() || 'Taller',
+      'Alta inicial',
+      now
+    );
+  }
   res.status(201).json(created);
 });
 
@@ -762,6 +839,11 @@ app.put('/api/items/:id', (req, res) => {
     db.prepare('INSERT OR IGNORE INTO suppliers (name) VALUES (?)').run(supplier);
   }
 
+  const vehicleBrand =
+    b.brand !== undefined && ['Mercedes', 'Toyota', 'General'].includes(b.brand)
+      ? b.brand
+      : existing.brand || detectBrandFromCode(b.sku ?? existing.sku, supplier, name);
+
   const now = new Date().toISOString();
   db.prepare(`
     UPDATE items SET
@@ -769,6 +851,7 @@ app.put('/api/items/:id', (req, res) => {
       aliases = ?,
       sku = ?,
       barcode = ?,
+      brand = ?,
       category = ?,
       shelf = ?,
       supplier = ?,
@@ -785,6 +868,7 @@ app.put('/api/items/:id', (req, res) => {
     b.aliases !== undefined ? String(b.aliases).trim() : existing.aliases || '',
     b.sku !== undefined ? String(b.sku).trim() : existing.sku,
     b.barcode !== undefined ? String(b.barcode).trim() : existing.barcode,
+    vehicleBrand,
     b.category !== undefined ? String(b.category).trim() || 'General' : existing.category || 'General',
     b.shelf !== undefined ? String(b.shelf).trim().toUpperCase() : existing.shelf,
     supplier,
@@ -806,14 +890,44 @@ app.post('/api/items/:id/adjust', (req, res) => {
   const existing = db.prepare('SELECT * FROM items WHERE id = ?').get(id);
   if (!existing) return res.status(404).json({ error: 'Item not found.' });
 
-  const delta = Number(req.body?.delta) || 0;
-  const nextQty = Math.max(0, existing.quantity + delta);
-  db.prepare('UPDATE items SET quantity = ?, updated_at = ? WHERE id = ?').run(
-    nextQty,
-    new Date().toISOString(),
-    id
-  );
+  const b = req.body || {};
+  const requestedDelta = Number(b.delta) || 0;
+  const nextQty = Math.max(0, existing.quantity + requestedDelta);
+  const realDelta = nextQty - existing.quantity;
+  const person = String(b.person ?? b.person_name ?? '').trim();
+  const note = String(b.note ?? b.job_note ?? '').trim();
+  const now = new Date().toISOString();
+
+  db.prepare('UPDATE items SET quantity = ?, updated_at = ? WHERE id = ?').run(nextQty, now, id);
+
+  if (realDelta !== 0) {
+    const action = realDelta > 0 ? 'IN' : 'OUT';
+    db.prepare(`
+      INSERT INTO transactions (item_id, item_name, action, qty_change, qty_after, person_name, job_note, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(id, existing.name, action, realDelta, nextQty, person || 'Taller', note, now);
+  }
+
   res.json(db.prepare('SELECT * FROM items WHERE id = ?').get(id));
+});
+
+// --- In/Out Transactions Log (latest 300) ---
+app.get('/api/transactions', (req, res) => {
+  const rows = db
+    .prepare(`
+      SELECT
+        t.*,
+        i.sku AS item_sku,
+        i.shelf AS item_shelf,
+        i.brand AS item_brand,
+        i.unit AS item_unit
+      FROM transactions t
+      LEFT JOIN items i ON i.id = t.item_id
+      ORDER BY t.created_at DESC, t.id DESC
+      LIMIT 300
+    `)
+    .all();
+  res.json(rows);
 });
 
 app.delete('/api/items/:id', (req, res) => {

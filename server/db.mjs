@@ -62,6 +62,7 @@ export function initDatabase() {
       sku TEXT DEFAULT '',
       barcode TEXT DEFAULT '',
       item_type TEXT NOT NULL DEFAULT 'part',
+      brand TEXT NOT NULL DEFAULT 'General',
       category TEXT NOT NULL DEFAULT 'General',
       location_id INTEGER REFERENCES locations(id) ON DELETE SET NULL,
       shelf TEXT DEFAULT '',
@@ -107,13 +108,46 @@ export function initDatabase() {
       WHERE shelf = ''
     `);
   }
+  if (!cols.includes('brand')) {
+    db.exec("ALTER TABLE items ADD COLUMN brand TEXT NOT NULL DEFAULT 'General'");
+  }
+  // Safely tag any untagged ('General') Mercedes / Toyota items without deleting any data
+  db.exec(`
+    UPDATE items
+    SET brand = 'Mercedes'
+    WHERE (brand IS NULL OR brand = '' OR brand = 'General')
+      AND (
+        lower(supplier) LIKE '%mb motors%'
+        OR lower(supplier) LIKE '%stern%'
+        OR lower(name) LIKE '%mercedes%'
+        OR lower(name) LIKE '%mb %'
+        OR sku LIKE 'A %'
+        OR sku LIKE 'N %'
+      )
+  `);
+  db.exec(`
+    UPDATE items
+    SET brand = 'Toyota'
+    WHERE (brand IS NULL OR brand = '' OR brand = 'General')
+      AND (
+        lower(supplier) LIKE '%toyota%'
+        OR lower(name) LIKE '%toyota%'
+      )
+  `);
 
   seedDefaultSuppliers();
 
-  // Seed basic automotive / Mercedes workshop items if database is empty
   const totalItems = db.prepare('SELECT COUNT(*) AS count FROM items').get().count;
   if (totalItems === 0) {
     seedBasicWorkshopCatalog();
+  }
+
+  // Ensure Toyota tab has starter basics if user has no Toyota items yet (non-destructive)
+  const toyotaCount = db
+    .prepare("SELECT COUNT(*) AS count FROM items WHERE lower(brand) = 'toyota'")
+    .get().count;
+  if (toyotaCount === 0) {
+    seedBasicToyotaItems();
   }
 }
 
@@ -121,6 +155,7 @@ export function seedDefaultSuppliers() {
   const suppliers = [
     { code: '2', name: 'MB Motors S.A', is_mercedes: 1, notes: 'Mercedes-Benz Official Dealer' },
     { code: '07221', name: 'STERN MOTOR', is_mercedes: 1, notes: 'Mercedes-Benz Official Dealer' },
+    { code: 'TOY', name: 'Toyota Oficial / Recambios', is_mercedes: 0, notes: 'Toyota Genuine Parts' },
     { code: '139', name: 'AD BOSCH RECANVIS, S.L.', is_mercedes: 0, notes: 'Bosch & Auto Parts' },
     { code: '1', name: 'Euma Pro 2020 S.L.U', is_mercedes: 0, notes: 'Workshop Materials' },
     { code: '07225', name: 'AICRAG', is_mercedes: 0, notes: 'Auto Parts' },
@@ -525,6 +560,101 @@ export function seedBasicWorkshopCatalog() {
     if (!existing) {
       stmt.run(
         item.name,
+        item.sku,
+        item.sku.replace(/[^A-Za-z0-9]/g, ''),
+        item.category,
+        item.shelf,
+        item.supplier,
+        item.quantity,
+        item.min_quantity,
+        item.unit,
+        item.notes,
+        now,
+        now
+      );
+    }
+  }
+}
+
+export function seedBasicToyotaItems() {
+  const toyotaBasics = [
+    {
+      sku: '90915-YZZD2',
+      name: 'Toyota Genuine Oil Filter (Corolla / RAV4 / Yaris Hybrid)',
+      category: 'Filters',
+      supplier: 'Toyota Oficial / Recambios',
+      shelf: 'TOY-1',
+      quantity: 6,
+      min_quantity: 2,
+      unit: 'pcs',
+      aliases: '90915-YZZF2, W 68/3, F 026 407 092',
+      notes: 'Toyota spin-on / cartridge hybrid oil filter',
+    },
+    {
+      sku: '17801-0D060',
+      name: 'Toyota Engine Air Filter (Corolla / C-HR / Auris)',
+      category: 'Filters',
+      supplier: 'Toyota Oficial / Recambios',
+      shelf: 'TOY-2',
+      quantity: 4,
+      min_quantity: 2,
+      unit: 'pcs',
+      aliases: 'C 24 005, F 026 400 190',
+      notes: 'Standard Toyota petrol/hybrid air filter',
+    },
+    {
+      sku: '87139-0D010',
+      name: 'Toyota Cabin / Pollen Filter (Activated Carbon)',
+      category: 'Filters',
+      supplier: 'Toyota Oficial / Recambios',
+      shelf: 'TOY-3',
+      quantity: 5,
+      min_quantity: 2,
+      unit: 'pcs',
+      aliases: 'CUK 1919, 1 987 432 190',
+      notes: 'Interior AC pollen filter',
+    },
+    {
+      sku: '08880-83885',
+      name: 'Toyota Genuine Engine Oil 0W-20 (Hybrid)',
+      category: 'Oils & Fluids',
+      supplier: 'Toyota Oficial / Recambios',
+      shelf: 'OIL-1',
+      quantity: 20,
+      min_quantity: 10,
+      unit: 'L',
+      aliases: '0W20, API SP, ILSAC GF-6A',
+      notes: 'Synthetic oil for Toyota Hybrid engines',
+    },
+    {
+      sku: '04465-02220',
+      name: 'Toyota Front Brake Pads Set (Corolla / Auris)',
+      category: 'Brakes',
+      supplier: 'Toyota Oficial / Recambios',
+      shelf: 'BRK-2',
+      quantity: 2,
+      min_quantity: 1,
+      unit: 'sets',
+      aliases: '0 986 494 277, P 83 105',
+      notes: 'Front disc brake pad kit',
+    },
+  ];
+
+  const now = new Date().toISOString();
+  const stmt = db.prepare(`
+    INSERT INTO items (
+      name, aliases, sku, barcode, brand, category, shelf, supplier, quantity, min_quantity, unit, notes, is_sample, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, 'Toyota', ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+  `);
+
+  for (const item of toyotaBasics) {
+    const existing = db
+      .prepare("SELECT id FROM items WHERE lower(name) = lower(?) OR (sku != '' AND lower(sku) = lower(?))")
+      .get(item.name, item.sku);
+    if (!existing) {
+      stmt.run(
+        item.name,
+        item.aliases,
         item.sku,
         item.sku.replace(/[^A-Za-z0-9]/g, ''),
         item.category,
