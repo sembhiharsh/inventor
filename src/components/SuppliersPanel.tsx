@@ -66,8 +66,15 @@ export function SuppliersPanel({
       const payload: { geminiKey?: string; grokKey?: string; preferredAi?: string } = {
         preferredAi,
       };
-      if (geminiKey.trim()) payload.geminiKey = geminiKey.trim();
-      if (grokKey.trim()) payload.grokKey = grokKey.trim();
+      if (geminiKey.trim()) {
+        payload.geminiKey = geminiKey.trim();
+        localStorage.setItem('fyloxa_gemini_key', geminiKey.trim());
+      }
+      if (grokKey.trim()) {
+        payload.grokKey = grokKey.trim();
+        localStorage.setItem('fyloxa_grok_key', grokKey.trim());
+      }
+      localStorage.setItem('fyloxa_preferred_ai', preferredAi);
       const res = await api.saveAiKey(payload);
       setGeminiKey('');
       setGrokKey('');
@@ -262,6 +269,16 @@ export function SuppliersPanel({
           </div>
         </form>
         {keyMsg && <p className="text-xs font-semibold text-emerald-700">{keyMsg}</p>}
+
+        {meta?.storageMode === 'sqlite-ephemeral' && (
+          <div className="rounded-xl bg-amber-50 border border-amber-300 p-3 text-xs text-amber-900">
+            <strong>Vercel Cloud Storage Tip:</strong> Right now Vercel is using temporary storage
+            (which resets on redeploys). In your Vercel Dashboard for <strong>romo.fyloxa.com</strong>,
+            go to <strong>Storage → Add Neon Postgres</strong> (free) to save your stock &amp; log
+            permanently across all phones and PCs, and add <code>GEMINI_API_KEY</code> in{' '}
+            <strong>Settings → Environment Variables</strong>.
+          </div>
+        )}
       </div>
     </div>
   );

@@ -1,8 +1,27 @@
 import type { Item, MetaInfo, ScanResult, Supplier, Transaction } from './types';
 
+function getClientAiHeaders(): Record<string, string> {
+  const headers: Record<string, string> = {};
+  try {
+    const g = localStorage.getItem('fyloxa_gemini_key');
+    const x = localStorage.getItem('fyloxa_grok_key');
+    const p = localStorage.getItem('fyloxa_preferred_ai');
+    if (g && g.length >= 15) headers['x-gemini-api-key'] = g;
+    if (x && x.length >= 15) headers['x-grok-api-key'] = x;
+    if (p) headers['x-preferred-ai'] = p;
+  } catch {
+    // ignore storage errors
+  }
+  return headers;
+}
+
 async function apiFetch<T>(url: string, options?: RequestInit): Promise<T> {
   const res = await fetch(url, {
-    headers: { 'Content-Type': 'application/json', ...(options?.headers || {}) },
+    headers: {
+      'Content-Type': 'application/json',
+      ...getClientAiHeaders(),
+      ...(options?.headers || {}),
+    },
     ...options,
   });
   const data = await res.json().catch(() => ({}));

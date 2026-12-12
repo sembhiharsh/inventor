@@ -52,6 +52,7 @@ export interface MetaInfo {
   hasGeminiKey?: boolean;
   hasGrokKey?: boolean;
   preferredAi?: 'auto' | 'gemini' | 'grok';
+  storageMode?: 'postgres' | 'sqlite-local' | 'sqlite-ephemeral';
   families?: string[];
 }
 
