@@ -29,6 +29,9 @@ export interface MetaInfo {
   networkUrls: string[];
   aiConfigured: boolean;
   aiProvider: string | null;
+  hasGeminiKey?: boolean;
+  hasGrokKey?: boolean;
+  preferredAi?: 'auto' | 'gemini' | 'grok';
   families?: string[];
 }
 

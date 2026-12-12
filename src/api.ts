@@ -14,11 +14,15 @@ async function apiFetch<T>(url: string, options?: RequestInit): Promise<T> {
 
 export const api = {
   getMeta: () => apiFetch<MetaInfo>('/api/meta'),
-  saveAiKey: (payload: { geminiKey?: string; openaiKey?: string }) =>
-    apiFetch<{ ok: boolean; aiConfigured: boolean; aiProvider: string | null }>(
-      '/api/settings/ai',
-      { method: 'POST', body: JSON.stringify(payload) }
-    ),
+  saveAiKey: (payload: { geminiKey?: string; grokKey?: string; preferredAi?: string }) =>
+    apiFetch<{
+      ok: boolean;
+      aiConfigured: boolean;
+      aiProvider: string | null;
+      hasGeminiKey: boolean;
+      hasGrokKey: boolean;
+      preferredAi: string;
+    }>('/api/settings/ai', { method: 'POST', body: JSON.stringify(payload) }),
 
   getSuppliers: () => apiFetch<Supplier[]>('/api/suppliers'),
   addSupplier: (payload: { name: string; code?: string; is_mercedes?: boolean }) =>
@@ -45,13 +49,16 @@ export const api = {
   clearSample: () => apiFetch<{ ok: boolean }>('/api/clear-sample', { method: 'POST' }),
   loadBasics: () => apiFetch<{ ok: boolean }>('/api/load-basics', { method: 'POST' }),
 
-  lookupBarcode: (code: string) =>
-    apiFetch<ScanResult>(`/api/barcode/lookup?code=${encodeURIComponent(code)}`),
+  lookupBarcode: (code: string, lang = 'es') =>
+    apiFetch<ScanResult>(
+      `/api/barcode/lookup?code=${encodeURIComponent(code)}&lang=${encodeURIComponent(lang)}`
+    ),
 
   scanLabelWithAi: (payload: {
     imageBase64?: string;
     mimeType?: string;
     detectedBarcode?: string;
+    lang?: string;
   }) =>
     apiFetch<ScanResult>('/api/ai/scan-label', {
       method: 'POST',

@@ -132,7 +132,7 @@ export function ItemForm({
     setScanNote('');
     setError('');
     try {
-      const res = await api.lookupBarcode(sku.trim());
+      const res = await api.lookupBarcode(sku.trim(), lang);
       if (res.reference) setSku(res.reference);
       if (res.exactMatches.length > 0 && !item) {
         setDuplicates(res.exactMatches);
@@ -140,10 +140,15 @@ export function ItemForm({
           `${t.alreadyInStockScan} ${res.exactMatches[0].name} (${res.exactMatches[0].quantity} ${res.exactMatches[0].unit})`
         );
       } else {
-        if (res.product_name && !name.trim()) setName(res.product_name);
+        if (res.product_name) setName(res.product_name);
         if (res.category) setCategory(res.category);
         if (res.supplier) setSupplier(res.supplier);
-        setScanNote(res.reference ? `Detected: ${res.reference}` : 'Checked');
+        if (res.notes && !notes) setNotes(res.notes);
+        setScanNote(
+          res.aiProvider
+            ? `${res.aiProvider}: ${res.product_name || res.reference}`
+            : res.product_name || res.reference || 'Checked'
+        );
         qtyInputRef.current?.focus();
       }
     } catch (err) {
@@ -174,6 +179,7 @@ export function ItemForm({
         imageBase64: base64,
         mimeType,
         detectedBarcode,
+        lang,
       });
 
       if (res.reference) setSku(res.reference);

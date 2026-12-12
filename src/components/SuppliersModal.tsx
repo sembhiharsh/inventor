@@ -29,6 +29,10 @@ export function SuppliersModal({
   const [isMercedes, setIsMercedes] = useState(false);
 
   const [geminiKey, setGeminiKey] = useState('');
+  const [grokKey, setGrokKey] = useState('');
+  const [preferredAi, setPreferredAi] = useState<'auto' | 'gemini' | 'grok'>(
+    meta?.preferredAi || 'auto'
+  );
   const [savingKey, setSavingKey] = useState(false);
   const [keyMsg, setKeyMsg] = useState('');
   const [err, setErr] = useState('');
@@ -65,13 +69,20 @@ export function SuppliersModal({
     setSavingKey(true);
     setKeyMsg('');
     try {
-      const res = await api.saveAiKey({ geminiKey: geminiKey.trim() });
+      const payload: { geminiKey?: string; grokKey?: string; preferredAi?: string } = {
+        preferredAi,
+      };
+      if (geminiKey.trim()) payload.geminiKey = geminiKey.trim();
+      if (grokKey.trim()) payload.grokKey = grokKey.trim();
+
+      const res = await api.saveAiKey(payload);
       setGeminiKey('');
+      setGrokKey('');
       await onChanged();
       setKeyMsg(
         res.aiConfigured
-          ? `Saved! AI Photo Label Scanner is now active (${res.aiProvider}).`
-          : 'AI key cleared.'
+          ? `Saved! AI + Internet Search active (${res.aiProvider}).`
+          : 'AI keys updated.'
       );
     } catch (error) {
       setKeyMsg(error instanceof Error ? error.message : 'Could not save key.');
@@ -195,12 +206,12 @@ export function SuppliersModal({
             </table>
           </div>
 
-          {/* AI Scanner Key */}
-          <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
+          {/* AI Scanner Keys (Gemini + Grok) */}
+          <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
               <div className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-700">
                 <Sparkles className="h-3.5 w-3.5 text-blue-600" />
-                {t.aiScannerTitle}
+                AI Scanner + Internet Search (Gemini / Grok)
               </div>
               <span
                 className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
@@ -209,35 +220,71 @@ export function SuppliersModal({
                     : 'bg-slate-200 text-slate-600'
                 }`}
               >
-                {meta?.aiConfigured ? `${t.active} (${meta.aiProvider})` : t.notConfigured}
+                {meta?.aiConfigured ? `${t.active}: ${meta.aiProvider}` : t.notConfigured}
               </span>
             </div>
+
             <p className="text-xs text-slate-600 leading-relaxed">
-              {t.aiHelpText}{' '}
-              <a
-                href="https://aistudio.google.com/apikey"
-                target="_blank"
-                rel="noreferrer"
-                className="text-blue-700 font-medium underline"
-              >
-                aistudio.google.com/apikey
-              </a>
+              {t.aiHelpText}
             </p>
-            <form onSubmit={handleSaveAiKey} className="flex gap-2">
-              <input
-                type="password"
-                value={geminiKey}
-                onChange={(e) => setGeminiKey(e.target.value)}
-                placeholder={t.pasteKeyPlaceholder}
-                className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm mono focus:outline-none focus:border-blue-600"
-              />
-              <button
-                type="submit"
-                disabled={savingKey}
-                className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-medium cursor-pointer"
-              >
-                {savingKey ? t.saving : t.saveKey}
-              </button>
+
+            <form onSubmit={handleSaveAiKey} className="space-y-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="flex items-center justify-between text-[11px] font-semibold text-slate-700 mb-1">
+                    <span>Google Gemini API Key (with Google Search)</span>
+                    {meta?.hasGeminiKey && (
+                      <span className="text-emerald-700">Saved</span>
+                    )}
+                  </label>
+                  <input
+                    type="password"
+                    value={geminiKey}
+                    onChange={(e) => setGeminiKey(e.target.value)}
+                    placeholder={meta?.hasGeminiKey ? '•••••••• (saved — paste to replace)' : 'AIza...'}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs mono focus:outline-none focus:border-blue-600"
+                  />
+                </div>
+
+                <div>
+                  <label className="flex items-center justify-between text-[11px] font-semibold text-slate-700 mb-1">
+                    <span>xAI Grok API Key</span>
+                    {meta?.hasGrokKey && (
+                      <span className="text-emerald-700">Saved</span>
+                    )}
+                  </label>
+                  <input
+                    type="password"
+                    value={grokKey}
+                    onChange={(e) => setGrokKey(e.target.value)}
+                    placeholder={meta?.hasGrokKey ? '•••••••• (saved — paste to replace)' : 'xai-...'}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs mono focus:outline-none focus:border-blue-600"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <div className="flex items-center gap-2 text-xs text-slate-600">
+                  <span>Preferred:</span>
+                  <select
+                    value={preferredAi}
+                    onChange={(e) => setPreferredAi(e.target.value as 'auto' | 'gemini' | 'grok')}
+                    className="rounded-md border border-slate-300 bg-white px-2 py-1 text-xs font-medium text-slate-800"
+                  >
+                    <option value="auto">Auto (Gemini first)</option>
+                    <option value="gemini">Gemini + Google Search</option>
+                    <option value="grok">Grok (xAI)</option>
+                  </select>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={savingKey}
+                  className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs sm:text-sm font-medium cursor-pointer"
+                >
+                  {savingKey ? t.saving : t.saveKey}
+                </button>
+              </div>
             </form>
             {keyMsg && <p className="text-xs font-medium text-emerald-700">{keyMsg}</p>}
           </div>

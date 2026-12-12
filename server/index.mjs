@@ -38,6 +38,23 @@ function normalizeCode(str) {
     .replace(/[^A-Z0-9]/g, '');
 }
 
+function extractJsonObject(text) {
+  const cleaned = String(text || '')
+    .replace(/```json/gi, '')
+    .replace(/```/g, '')
+    .trim();
+  try {
+    return JSON.parse(cleaned);
+  } catch {
+    const start = cleaned.indexOf('{');
+    const end = cleaned.lastIndexOf('}');
+    if (start !== -1 && end > start) {
+      return JSON.parse(cleaned.slice(start, end + 1));
+    }
+    throw new Error('AI did not return valid JSON.');
+  }
+}
+
 function parseMercedesCode(rawInput) {
   const raw = String(rawInput || '').trim();
   const compact = normalizeCode(raw);
@@ -138,89 +155,229 @@ function findMatchingItems(codeOrQuery, excludeId = null) {
   return { exactMatches, similarMatches };
 }
 
-async function readLabelWithAI(imageBase64, mimeType, supplierNames) {
-  const geminiKey = process.env.GEMINI_API_KEY || getSetting('gemini_api_key');
-  const openaiKey = process.env.OPENAI_API_KEY || getSetting('openai_api_key');
+function getAiKeys() {
+  const geminiKey = (process.env.GEMINI_API_KEY || getSetting('gemini_api_key') || '').trim();
+  const grokKey = (process.env.XAI_API_KEY || process.env.GROK_API_KEY || getSetting('grok_api_key') || '').trim();
+  const preferred = (getSetting('preferred_ai') || 'auto').trim().toLowerCase();
+  return { geminiKey, grokKey, preferred };
+}
 
-  const prompt = `You are an automotive workshop parts identifier. Look at this photo of a spare part label, tire sidewall/label, Mercedes-Benz box/bag sticker, or barcode.
-Extract the product information and respond with ONLY valid JSON (no markdown, no code fences) with these exact keys:
-{
-  "reference": "exact OEM part number / reference code / tire size code on the label (e.g. A 205 885 01 23 or 225/45 R18 or barcode number)",
-  "product_name": "short clear product name (e.g. Air Filter, Oil Filter, Tire 225/45 R18 95Y, Front Bumper Clip)",
-  "category": "pick the single best matching family from this exact list: ${DEFAULT_FAMILIES.join(', ')}",
-  "supplier": "pick the best matching supplier from this list if obvious (e.g. MB Motors S.A for Mercedes-Benz genuine labels, Nex Tyres S.L for tires, AD BOSCH RECANVIS, S.L. for Bosch), otherwise empty string. List: ${supplierNames.join(', ')}",
-  "quantity": 1,
-  "notes": "any useful extra detail printed on the label (viscosity like 5W-30, tire load/speed index, dimensions, model, etc.)"
-}`;
+// Lightweight free internet lookup (UPCItemDB + DuckDuckGo HTML snippets) for any barcode/OEM ref
+async function searchWebForCode(code, isMercedes) {
+  const snippets = [];
+  const compact = normalizeCode(code);
 
-  // Strip data URL prefix if sent
-  const cleanBase64 = imageBase64.replace(/^data:[^;]+;base64,/, '');
-
-  if (geminiKey) {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiKey)}`;
-    const resp = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [
-          {
-            parts: [
-              { text: prompt },
-              { inline_data: { mime_type: mimeType || 'image/jpeg', data: cleanBase64 } },
-            ],
-          },
-        ],
-        generationConfig: {
-          temperature: 0.1,
-          responseMimeType: 'application/json',
-        },
-      }),
-    });
-
-    if (!resp.ok) {
-      const errText = await resp.text();
-      throw new Error(`Gemini API error (${resp.status}): ${errText.slice(0, 180)}`);
+  // 1. Try UPCItemDB for retail numeric barcodes
+  if (!isMercedes && /^\d{8,14}$/.test(compact)) {
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 3000);
+      const r = await fetch(
+        `https://api.upcitemdb.com/prod/trial/lookup?upc=${encodeURIComponent(compact)}`,
+        { signal: ctrl.signal }
+      );
+      clearTimeout(timer);
+      if (r.ok) {
+        const data = await r.json();
+        const hit = data?.items?.[0];
+        if (hit?.title) {
+          snippets.push(`UPC Database match: ${hit.title}${hit.brand ? ` (Brand: ${hit.brand})` : ''}`);
+        }
+      }
+    } catch {
+      // ignore timeout/offline
     }
-
-    const data = await resp.json();
-    const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
-    return { provider: 'gemini', parsed: JSON.parse(text.replace(/```json|```/g, '').trim()) };
   }
 
-  if (openaiKey) {
-    const resp = await fetch('https://api.openai.com/v1/chat/completions', {
+  // 2. Fetch lightweight DuckDuckGo HTML search snippets for the part code
+  try {
+    const query = isMercedes ? `Mercedes ${code} recambio part` : `${code} auto part recambio`;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 4000);
+    const resp = await fetch(
+      `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`,
+      {
+        signal: ctrl.signal,
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+          'Accept-Language': 'es-ES,es;q=0.9,en;q=0.8',
+        },
+      }
+    );
+    clearTimeout(timer);
+    if (resp.ok) {
+      const html = await resp.text();
+      const titleMatches = [...html.matchAll(/class="result__a"[^>]*>([\s\S]*?)<\/a>/gi)]
+        .slice(0, 5)
+        .map((m) => m[1].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim());
+      const snippetMatches = [...html.matchAll(/class="result__snippet"[^>]*>([\s\S]*?)<\/a>/gi)]
+        .slice(0, 5)
+        .map((m) => m[1].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim());
+
+      for (let i = 0; i < titleMatches.length; i++) {
+        const line = [titleMatches[i], snippetMatches[i]].filter(Boolean).join(' — ');
+        if (line) snippets.push(line);
+      }
+    }
+  } catch {
+    // ignore if offline
+  }
+
+  return snippets;
+}
+
+function getLangName(lang) {
+  if (lang === 'es') return 'Spanish';
+  if (lang === 'ca') return 'Catalan';
+  return 'English';
+}
+
+async function callGemini({ geminiKey, prompt, imageBase64, mimeType, useGoogleSearch }) {
+  const url = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent';
+  const parts = [{ text: prompt }];
+  if (imageBase64) {
+    const cleanBase64 = imageBase64.replace(/^data:[^;]+;base64,/, '');
+    parts.push({ inline_data: { mime_type: mimeType || 'image/jpeg', data: cleanBase64 } });
+  }
+
+  const body = {
+    contents: [{ parts }],
+    generationConfig: { temperature: 0.1 },
+  };
+
+  // Note: Gemini API does not allow responseMimeType together with google_search grounding
+  if (useGoogleSearch) {
+    body.tools = [{ google_search: {} }];
+  } else {
+    body.generationConfig.responseMimeType = 'application/json';
+  }
+
+  const resp = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-goog-api-key': geminiKey,
+    },
+    body: JSON.stringify(body),
+  });
+
+  if (!resp.ok) {
+    const errText = await resp.text();
+    throw new Error(`Gemini API (${resp.status}): ${errText.slice(0, 200)}`);
+  }
+
+  const data = await resp.json();
+  const text = data?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('\n') || '{}';
+  const parsed = extractJsonObject(text);
+  const searchedWeb = Boolean(data?.candidates?.[0]?.groundingMetadata?.webSearchQueries?.length);
+  return { provider: searchedWeb ? 'Gemini + Google Search' : 'Gemini', parsed, searchedWeb };
+}
+
+async function callGrok({ grokKey, prompt, imageBase64, mimeType }) {
+  const modelsToTry = imageBase64
+    ? ['grok-4', 'grok-2-vision-1212']
+    : ['grok-4', 'grok-3-mini', 'grok-3'];
+
+  const content = imageBase64
+    ? [
+        { type: 'text', text: prompt },
+        {
+          type: 'image_url',
+          image_url: {
+            url: imageBase64.startsWith('data:')
+              ? imageBase64
+              : `data:${mimeType || 'image/jpeg'};base64,${imageBase64}`,
+            detail: 'high',
+          },
+        },
+      ]
+    : prompt;
+
+  let lastError = null;
+  for (const model of modelsToTry) {
+    const resp = await fetch('https://api.x.ai/v1/chat/completions', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${openaiKey}`,
+        Authorization: `Bearer ${grokKey}`,
       },
       body: JSON.stringify({
-        model: 'gpt-4o-mini',
+        model,
         temperature: 0.1,
-        response_format: { type: 'json_object' },
-        messages: [
-          {
-            role: 'user',
-            content: [
-              { type: 'text', text: prompt },
-              {
-                type: 'image_url',
-                image_url: { url: `data:${mimeType || 'image/jpeg'};base64,${cleanBase64}` },
-              },
-            ],
-          },
-        ],
+        messages: [{ role: 'user', content }],
       }),
     });
 
-    if (!resp.ok) {
-      const errText = await resp.text();
-      throw new Error(`OpenAI API error (${resp.status}): ${errText.slice(0, 180)}`);
+    if (resp.ok) {
+      const data = await resp.json();
+      const text = data?.choices?.[0]?.message?.content || '{}';
+      return { provider: `Grok (${model})`, parsed: extractJsonObject(text), searchedWeb: true };
     }
 
-    const data = await resp.json();
-    const text = data?.choices?.[0]?.message?.content || '{}';
-    return { provider: 'openai', parsed: JSON.parse(text) };
+    const errText = await resp.text();
+    lastError = new Error(`Grok API (${resp.status}, ${model}): ${errText.slice(0, 200)}`);
+    // Only retry another model on model-not-found / 404 / 400
+    if (resp.status !== 404 && resp.status !== 400) break;
+  }
+
+  throw lastError || new Error('Grok API call failed.');
+}
+
+async function identifyWithAI({ imageBase64 = '', mimeType = 'image/jpeg', code = '', lang = 'es' }) {
+  const { geminiKey, grokKey, preferred } = getAiKeys();
+  if (!geminiKey && !grokKey) return null;
+
+  const suppliers = db.prepare('SELECT name FROM suppliers ORDER BY is_mercedes DESC, name ASC').all();
+  const supplierNames = suppliers.map((s) => s.name);
+  const langName = getLangName(lang);
+  const decodedHint = code ? parseMercedesCode(code) : null;
+
+  // Fetch web snippets when we have a code so BOTH Grok and Gemini have live internet data
+  const webSnippets = code ? await searchWebForCode(decodedHint?.formattedOem || code, Boolean(decodedHint?.isMercedes)) : [];
+
+  const prompt = `You are an expert automotive & Mercedes-Benz workshop parts identifier.
+${imageBase64 ? 'Look carefully at this photo of a car part box, Mercedes-Benz sticker, barcode, or tire label.' : ''}
+${code ? `The scanned barcode / part reference code is: "${code}" (formatted: "${decodedHint?.formattedOem || code}").` : ''}
+${webSnippets.length > 0 ? `Live web search results for this code:\n${webSnippets.map((s, i) => `${i + 1}. ${s}`).join('\n')}` : ''}
+
+Use Google Search / web knowledge if needed to look up the EXACT real automotive product for this reference or barcode.
+Write the "product_name" clearly in ${langName} (keep standard specs like 5W-30, 225/45 R18, OM654, W205).
+Respond with ONLY a raw JSON object (no markdown, no explanation) with these exact keys:
+{
+  "reference": "exact OEM part number, tire size, or barcode (e.g. A 205 885 01 23)",
+  "product_name": "exact clear product name in ${langName} (e.g. Filtro de aire motor Mercedes W205 / OM654)",
+  "category": "pick the single best matching family from this exact list: ${DEFAULT_FAMILIES.join(', ')}",
+  "supplier": "pick best supplier from this list if obvious (MB Motors S.A for Mercedes genuine parts, Nex Tyres S.L for tires, AD BOSCH RECANVIS, S.L. for Bosch), else empty string. List: ${supplierNames.join(', ')}",
+  "quantity": 1,
+  "notes": "short helpful note (compatible models, viscosity, dimensions, or brand)"
+}`;
+
+  const useGrokFirst = preferred === 'grok' || (!geminiKey && Boolean(grokKey));
+
+  if (useGrokFirst && grokKey) {
+    try {
+      const res = await callGrok({ grokKey, prompt, imageBase64, mimeType });
+      return { ...res, webSnippetsCount: webSnippets.length };
+    } catch (err) {
+      if (geminiKey) {
+        const res = await callGemini({ geminiKey, prompt, imageBase64, mimeType, useGoogleSearch: true });
+        return { ...res, webSnippetsCount: webSnippets.length };
+      }
+      throw err;
+    }
+  }
+
+  if (geminiKey) {
+    try {
+      const res = await callGemini({ geminiKey, prompt, imageBase64, mimeType, useGoogleSearch: true });
+      return { ...res, webSnippetsCount: webSnippets.length };
+    } catch (err) {
+      if (grokKey) {
+        const res = await callGrok({ grokKey, prompt, imageBase64, mimeType });
+        return { ...res, webSnippetsCount: webSnippets.length };
+      }
+      throw err;
+    }
   }
 
   return null;
@@ -229,27 +386,41 @@ Extract the product information and respond with ONLY valid JSON (no markdown, n
 // --- Meta & AI Settings ---
 app.get('/api/meta', (req, res) => {
   const port = Number(process.env.PORT) || 3000;
-  const hasGemini = Boolean(process.env.GEMINI_API_KEY || getSetting('gemini_api_key'));
-  const hasOpenAI = Boolean(process.env.OPENAI_API_KEY || getSetting('openai_api_key'));
+  const { geminiKey, grokKey, preferred } = getAiKeys();
+  const providers = [];
+  if (geminiKey) providers.push('Gemini');
+  if (grokKey) providers.push('Grok');
+
   res.json({
     port,
     networkUrls: getLocalIPs().map((ip) => `http://${ip}:${port}`),
-    aiConfigured: hasGemini || hasOpenAI,
-    aiProvider: hasGemini ? 'Gemini' : hasOpenAI ? 'OpenAI' : null,
+    aiConfigured: providers.length > 0,
+    aiProvider: providers.join(' + ') || null,
+    hasGeminiKey: Boolean(geminiKey),
+    hasGrokKey: Boolean(grokKey),
+    preferredAi: preferred,
     families: DEFAULT_FAMILIES,
   });
 });
 
 app.post('/api/settings/ai', (req, res) => {
-  const { geminiKey, openaiKey } = req.body || {};
+  const { geminiKey, grokKey, preferredAi } = req.body || {};
   if (geminiKey !== undefined) setSetting('gemini_api_key', geminiKey);
-  if (openaiKey !== undefined) setSetting('openai_api_key', openaiKey);
-  const hasGemini = Boolean(process.env.GEMINI_API_KEY || getSetting('gemini_api_key'));
-  const hasOpenAI = Boolean(process.env.OPENAI_API_KEY || getSetting('openai_api_key'));
+  if (grokKey !== undefined) setSetting('grok_api_key', grokKey);
+  if (preferredAi && ['auto', 'gemini', 'grok'].includes(preferredAi)) {
+    setSetting('preferred_ai', preferredAi);
+  }
+  const keys = getAiKeys();
+  const providers = [];
+  if (keys.geminiKey) providers.push('Gemini');
+  if (keys.grokKey) providers.push('Grok');
   res.json({
     ok: true,
-    aiConfigured: hasGemini || hasOpenAI,
-    aiProvider: hasGemini ? 'Gemini' : hasOpenAI ? 'OpenAI' : null,
+    aiConfigured: providers.length > 0,
+    aiProvider: providers.join(' + ') || null,
+    hasGeminiKey: Boolean(keys.geminiKey),
+    hasGrokKey: Boolean(keys.grokKey),
+    preferredAi: keys.preferred,
   });
 });
 
@@ -292,67 +463,86 @@ app.delete('/api/suppliers/:id', (req, res) => {
   res.json({ ok: true });
 });
 
-// --- Barcode Lookup (without image) ---
+// --- Barcode / Code Lookup (Checks Local Stock FIRST, then Internet + Gemini/Grok AI!) ---
 app.get('/api/barcode/lookup', async (req, res) => {
   const code = String(req.query.code || '').trim();
+  const lang = String(req.query.lang || 'es').trim();
   if (!code) return res.status(400).json({ error: 'Code is required.' });
 
   const decoded = parseMercedesCode(code);
   const { exactMatches, similarMatches } = findMatchingItems(decoded.cleanedCode);
 
-  // Optional free EAN/UPC lookup when numeric and not yet in stock
-  let externalTitle = '';
-  if (exactMatches.length === 0 && !decoded.isMercedes && /^\d{8,14}$/.test(decoded.compactCode)) {
+  let aiResult = null;
+  let aiError = '';
+  let webFallbackName = '';
+
+  // Only call internet + AI when not already matched in local stock (saves speed & quota!)
+  if (exactMatches.length === 0) {
     try {
-      const ctrl = new AbortController();
-      const t = setTimeout(() => ctrl.abort(), 2500);
-      const r = await fetch(
-        `https://api.upcitemdb.com/prod/trial/lookup?upc=${encodeURIComponent(decoded.compactCode)}`,
-        { signal: ctrl.signal }
-      );
-      clearTimeout(t);
-      if (r.ok) {
-        const d = await r.json();
-        externalTitle = d?.items?.[0]?.title || '';
+      aiResult = await identifyWithAI({ code: decoded.formattedOem || code, lang });
+    } catch (err) {
+      aiError = err instanceof Error ? err.message : 'AI lookup error';
+    }
+
+    if (!aiResult) {
+      const snippets = await searchWebForCode(decoded.formattedOem || code, decoded.isMercedes);
+      if (snippets.length > 0) {
+        webFallbackName = snippets[0].split(' — ')[0].replace(/^UPC Database match:\s*/i, '').slice(0, 90);
       }
-    } catch {
-      // Ignore if offline
     }
   }
 
+  const fallbackCategory = decoded.isMercedes
+    ? decoded.cleanedCode.startsWith('N')
+      ? 'Clips & Fasteners'
+      : 'Mercedes OEM Parts'
+    : 'General';
+
   res.json({
     ...decoded,
-    product_name: externalTitle || (decoded.isMercedes ? `${decoded.kind} ${decoded.formattedOem}` : ''),
-    category: decoded.isMercedes
-      ? decoded.cleanedCode.startsWith('N')
-        ? 'Clips & Fasteners'
-        : 'Mercedes OEM Parts'
-      : 'General',
+    reference: aiResult?.parsed?.reference || decoded.formattedOem || code,
+    aiUsed: Boolean(aiResult),
+    aiProvider: aiResult?.provider || null,
+    aiError,
+    needsApiKey: Boolean(exactMatches.length === 0 && !aiResult && !aiError),
+    product_name:
+      aiResult?.parsed?.product_name ||
+      webFallbackName ||
+      (decoded.isMercedes ? `${decoded.kind} ${decoded.formattedOem}` : ''),
+    category: aiResult?.parsed?.category || fallbackCategory,
+    supplier: aiResult?.parsed?.supplier || decoded.suggestedSupplier || '',
+    quantity: Math.max(1, Number(aiResult?.parsed?.quantity) || 1),
+    notes: aiResult?.parsed?.notes || '',
     exactMatches,
     similarMatches,
   });
 });
 
-// --- AI Photo / Label Scanner ---
+// --- AI Photo / Label Scanner (Reads Box/Label Photo + Searches Internet via Gemini or Grok!) ---
 app.post('/api/ai/scan-label', async (req, res) => {
-  const { imageBase64 = '', mimeType = 'image/jpeg', detectedBarcode = '' } = req.body || {};
+  const {
+    imageBase64 = '',
+    mimeType = 'image/jpeg',
+    detectedBarcode = '',
+    lang = 'es',
+  } = req.body || {};
 
   if (!imageBase64 && !detectedBarcode) {
     return res.status(400).json({ error: 'Provide a label photo or barcode.' });
   }
 
-  const suppliers = db.prepare('SELECT name FROM suppliers ORDER BY is_mercedes DESC, name ASC').all();
-  const supplierNames = suppliers.map((s) => s.name);
-
   let aiResult = null;
   let aiError = '';
 
-  if (imageBase64) {
-    try {
-      aiResult = await readLabelWithAI(imageBase64, mimeType, supplierNames);
-    } catch (err) {
-      aiError = err instanceof Error ? err.message : 'AI scan failed.';
-    }
+  try {
+    aiResult = await identifyWithAI({
+      imageBase64,
+      mimeType,
+      code: detectedBarcode,
+      lang,
+    });
+  } catch (err) {
+    aiError = err instanceof Error ? err.message : 'AI scan failed.';
   }
 
   const rawRef = aiResult?.parsed?.reference || detectedBarcode || '';
@@ -360,16 +550,26 @@ app.post('/api/ai/scan-label', async (req, res) => {
   const searchKey = decoded.cleanedCode || aiResult?.parsed?.product_name || '';
   const { exactMatches, similarMatches } = findMatchingItems(searchKey);
 
+  // If AI wasn't configured yet, still try lightweight web lookup on the decoded barcode
+  let webFallbackName = '';
+  if (!aiResult && detectedBarcode && exactMatches.length === 0) {
+    const snippets = await searchWebForCode(decoded.formattedOem || detectedBarcode, decoded.isMercedes);
+    if (snippets.length > 0) {
+      webFallbackName = snippets[0].split(' — ')[0].replace(/^UPC Database match:\s*/i, '').slice(0, 90);
+    }
+  }
+
   res.json({
     aiUsed: Boolean(aiResult),
     aiProvider: aiResult?.provider || null,
     aiError,
-    needsApiKey: Boolean(imageBase64 && !aiResult && !aiError),
+    needsApiKey: Boolean(!aiResult && !aiError),
     reference: decoded.formattedOem || rawRef,
     compactCode: decoded.compactCode,
     isMercedes: decoded.isMercedes,
     product_name:
       aiResult?.parsed?.product_name ||
+      webFallbackName ||
       (decoded.isMercedes ? `${decoded.kind} ${decoded.formattedOem}` : ''),
     category:
       aiResult?.parsed?.category ||
@@ -515,7 +715,6 @@ app.post('/api/clear-sample', (req, res) => {
 });
 
 app.post('/api/load-basics', (req, res) => {
-  // Replace old sample items with the automotive/Mercedes basics catalog while keeping user-added items
   db.prepare('DELETE FROM items WHERE is_sample = 1').run();
   seedBasicWorkshopCatalog();
   res.json({ ok: true });

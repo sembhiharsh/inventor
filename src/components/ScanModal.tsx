@@ -8,6 +8,9 @@ import {
   Sparkles,
   ExternalLink,
   Search,
+  Video,
+  StopCircle,
+  Globe,
 } from 'lucide-react';
 import type { Item, MetaInfo, ScanResult, Supplier } from '../types';
 import { api } from '../api';
@@ -71,6 +74,8 @@ export function ScanModal({
   const t = STRINGS[lang];
   const [codeInput, setCodeInput] = useState('');
   const [busy, setBusy] = useState(false);
+  const [busyStep, setBusyStep] = useState('');
+  const [cameraActive, setCameraActive] = useState(false);
   const [result, setResult] = useState<ScanResult | null>(null);
   const [matchedItem, setMatchedItem] = useState<Item | null>(null);
   const [previewImg, setPreviewImg] = useState('');
@@ -88,17 +93,38 @@ export function ScanModal({
   const [notes, setNotes] = useState('');
 
   const inputRef = useRef<HTMLInputElement>(null);
+  const liveScannerRef = useRef<Html5Qrcode | null>(null);
+
+  const stopLiveCamera = async () => {
+    if (liveScannerRef.current) {
+      try {
+        if (liveScannerRef.current.isScanning) {
+          await liveScannerRef.current.stop();
+        }
+        liveScannerRef.current.clear();
+      } catch {
+        // ignore cleanup error
+      }
+      liveScannerRef.current = null;
+    }
+    setCameraActive(false);
+  };
 
   useEffect(() => {
     if (!open) {
+      stopLiveCamera();
       setResult(null);
       setMatchedItem(null);
       setPreviewImg('');
       setError('');
       setCodeInput('');
+      setBusyStep('');
     } else {
       setTimeout(() => inputRef.current?.focus(), 80);
     }
+    return () => {
+      stopLiveCamera();
+    };
   }, [open]);
 
   if (!open) return null;
@@ -128,25 +154,89 @@ export function ScanModal({
     }
   }
 
-  async function handleManualLookup(e: React.FormEvent) {
-    e.preventDefault();
-    if (!codeInput.trim()) return;
+  async function lookupScannedCode(code: string) {
+    const clean = code.trim();
+    if (!clean) return;
     setBusy(true);
+    setBusyStep(
+      lang === 'es'
+        ? 'Buscando código en taller e internet...'
+        : lang === 'ca'
+          ? 'Cercant codi al taller i a internet...'
+          : 'Searching workshop & internet...'
+    );
     setError('');
+    setCodeInput(clean);
     try {
-      const res = await api.lookupBarcode(codeInput.trim());
+      const res = await api.lookupBarcode(clean, lang);
       applyScanResult(res);
+      if (res.aiError) setError(res.aiError);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Lookup failed.');
     } finally {
       setBusy(false);
+      setBusyStep('');
+    }
+  }
+
+  async function handleManualLookup(e: React.FormEvent) {
+    e.preventDefault();
+    await lookupScannedCode(codeInput);
+  }
+
+  async function startLiveCamera() {
+    setError('');
+    await stopLiveCamera();
+
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setError(
+        lang === 'es'
+          ? 'La cámara en vivo requiere HTTPS en móviles. Usa "Hacer Foto a la Caja" arriba (funciona en cualquier móvil por Wi-Fi).'
+          : lang === 'ca'
+            ? 'La càmera en directe requereix HTTPS al mòbil. Fes servir "Fer Foto a la Caixa" (funciona a qualsevol mòbil per Wi-Fi).'
+            : 'Live video camera requires HTTPS on phones. Use "Take Photo of Box / Barcode" — it works on every phone over Wi-Fi.'
+      );
+      return;
+    }
+
+    try {
+      setCameraActive(true);
+      await new Promise((r) => setTimeout(r, 80));
+      const scanner = new Html5Qrcode('scan-live-camera-box');
+      liveScannerRef.current = scanner;
+      await scanner.start(
+        { facingMode: 'environment' },
+        { fps: 10, qrbox: { width: 280, height: 150 } },
+        (decodedText) => {
+          stopLiveCamera();
+          lookupScannedCode(decodedText);
+        },
+        () => {}
+      );
+    } catch {
+      setCameraActive(false);
+      setError(
+        lang === 'es'
+          ? 'No se pudo abrir la cámara en vivo (normal en http:// por Wi-Fi). Usa el botón de Foto de arriba.'
+          : lang === 'ca'
+            ? 'No s\'ha pogut obrir la càmera en directe (habitual en http:// per Wi-Fi). Fes servir el botó de Foto de dalt.'
+            : 'Could not start live camera (normal on http:// LAN Wi-Fi). Use the Photo button above.'
+      );
     }
   }
 
   async function handlePhotoSelected(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
+    await stopLiveCamera();
     setBusy(true);
+    setBusyStep(
+      lang === 'es'
+        ? 'Leyendo foto con IA y buscando en internet...'
+        : lang === 'ca'
+          ? 'Llegint foto amb IA i cercant a internet...'
+          : 'Reading photo with AI & searching internet...'
+    );
     setError('');
     setResult(null);
     setMatchedItem(null);
@@ -168,6 +258,7 @@ export function ScanModal({
         imageBase64: base64,
         mimeType,
         detectedBarcode,
+        lang,
       });
 
       if (res.reference) setCodeInput(res.reference);
@@ -176,7 +267,11 @@ export function ScanModal({
       if (!res.aiUsed && !detectedBarcode) {
         if (res.needsApiKey) {
           setError(
-            'Could not read barcode directly and no AI key is set yet. Click "Enable AI" above to read any printed Mercedes label photo.'
+            lang === 'es'
+              ? 'No se detectó código de barras y falta clave IA. Añade tu clave de Gemini o Grok en "Proveedores e IA".'
+              : lang === 'ca'
+                ? 'No s\'ha detectat codi de barres i falta clau IA. Afegeix la teva clau de Gemini o Grok a "Proveïdors i IA".'
+                : 'No barcode detected and no AI key configured yet. Add your Gemini or Grok key in "Suppliers & AI".'
           );
         } else if (res.aiError) {
           setError(res.aiError);
@@ -186,6 +281,7 @@ export function ScanModal({
       setError(err instanceof Error ? err.message : 'Could not scan photo.');
     } finally {
       setBusy(false);
+      setBusyStep('');
       e.target.value = '';
     }
   }
@@ -326,20 +422,56 @@ export function ScanModal({
         </div>
 
         <div className="p-5 space-y-4 overflow-y-auto">
-          {/* Step 1: Photo or Scanner Input */}
+          {/* Step 1: Photo AI + Live Camera Barcode Scanner + USB/Manual Input */}
           <div className="space-y-2.5">
-            <label className="flex items-center justify-center gap-2.5 w-full px-4 py-3.5 rounded-xl border-2 border-dashed border-blue-300 bg-blue-50/60 hover:bg-blue-50 text-blue-700 font-semibold text-sm cursor-pointer transition-colors">
-              <Camera className="h-5 w-5" />
-              <span>{busy ? t.scanningLabel : t.takePhotoBtn}</span>
-              <input
-                type="file"
-                accept="image/*"
-                capture="environment"
-                onChange={handlePhotoSelected}
-                disabled={busy}
-                className="hidden"
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <label className="flex items-center justify-center gap-2 px-4 py-3 rounded-xl border-2 border-dashed border-blue-300 bg-blue-50/70 hover:bg-blue-50 text-blue-700 font-semibold text-xs sm:text-sm cursor-pointer transition-colors text-center">
+                <Camera className="h-4 w-4 shrink-0" />
+                <span>{busy ? busyStep || t.scanningLabel : t.takePhotoBtn}</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  onChange={handlePhotoSelected}
+                  disabled={busy}
+                  className="hidden"
+                />
+              </label>
+
+              {!cameraActive ? (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={startLiveCamera}
+                  className="flex items-center justify-center gap-2 px-4 py-3 rounded-xl border border-slate-300 bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs sm:text-sm cursor-pointer transition-colors"
+                >
+                  <Video className="h-4 w-4 text-blue-400 shrink-0" />
+                  <span>
+                    {lang === 'es'
+                      ? 'Cámara Código de Barras'
+                      : lang === 'ca'
+                        ? 'Càmera Codi de Barres'
+                        : 'Live Barcode Camera'}
+                  </span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={stopLiveCamera}
+                  className="flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-semibold text-xs sm:text-sm cursor-pointer"
+                >
+                  <StopCircle className="h-4 w-4 shrink-0" />
+                  <span>{lang === 'es' ? 'Parar Cámara' : lang === 'ca' ? 'Aturar Càmera' : 'Stop Camera'}</span>
+                </button>
+              )}
+            </div>
+
+            {cameraActive && (
+              <div
+                id="scan-live-camera-box"
+                className="rounded-xl overflow-hidden bg-black border border-slate-300"
               />
-            </label>
+            )}
 
             <form onSubmit={handleManualLookup} className="flex gap-2">
               <div className="relative flex-1">
@@ -361,6 +493,13 @@ export function ScanModal({
                 {t.checkBtn}
               </button>
             </form>
+
+            {busy && busyStep && (
+              <div className="flex items-center gap-2 text-xs font-medium text-blue-700 bg-blue-50 border border-blue-200 rounded-lg px-3 py-2">
+                <Globe className="h-4 w-4 animate-spin shrink-0" />
+                <span>{busyStep}</span>
+              </div>
+            )}
           </div>
 
           <div id="hidden-barcode-decoder" className="hidden" />
@@ -405,7 +544,14 @@ export function ScanModal({
                     {matchedItem.shelf || '-'})
                   </span>
                 ) : (
-                  <span className="text-xs font-semibold text-slate-700">{t.newPartScan}</span>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-xs font-semibold text-slate-700">{t.newPartScan}</span>
+                    {result.aiUsed && result.aiProvider && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-blue-100 text-blue-800 text-[10px] font-semibold">
+                        <Sparkles className="h-2.5 w-2.5" /> {result.aiProvider}
+                      </span>
+                    )}
+                  </div>
                 )}
 
                 {refCode && (
