@@ -84,6 +84,7 @@ export function ScanModal({
 
   // Editable fields for BOTH new and existing scanned parts
   const [refCode, setRefCode] = useState('');
+  const [crossRefsText, setCrossRefsText] = useState('');
   const [productName, setProductName] = useState('');
   const [category, setCategory] = useState('Filters');
   const [supplier, setSupplier] = useState('MB Motors S.A');
@@ -136,6 +137,7 @@ export function ScanModal({
 
     if (existing) {
       setRefCode(existing.sku || res.reference || '');
+      setCrossRefsText(existing.aliases || (res.cross_refs || []).join(', '));
       setProductName(existing.name || '');
       setCategory(existing.category || res.category || 'General');
       setSupplier(existing.supplier || res.supplier || 'MB Motors S.A');
@@ -145,6 +147,7 @@ export function ScanModal({
       setNotes(existing.notes || '');
     } else {
       setRefCode(res.reference || '');
+      setCrossRefsText((res.cross_refs || []).join(', '));
       setProductName(res.product_name || '');
       if (res.category) setCategory(res.category);
       if (res.supplier) setSupplier(res.supplier);
@@ -329,6 +332,7 @@ export function ScanModal({
         const updated = await api.updateItem(matchedItem.id, {
           name: productName.trim(),
           sku: refCode.trim(),
+          aliases: crossRefsText.trim(),
           barcode: result?.compactCode || matchedItem.barcode || refCode.trim(),
           category: category.trim() || 'General',
           supplier: supplier.trim(),
@@ -344,6 +348,7 @@ export function ScanModal({
         const created = await api.createItem({
           name: productName.trim(),
           sku: refCode.trim(),
+          aliases: crossRefsText.trim(),
           barcode: result?.compactCode || refCode.trim(),
           category: category.trim() || 'General',
           supplier: supplier.trim(),
@@ -526,6 +531,64 @@ export function ScanModal({
             </div>
           )}
 
+          {/* Equivalent Cross-Ref Match Alert (e.g., Bosch code matches Mercedes part ALREADY in stock!) */}
+          {result && !matchedItem && result.equivalentMatches && result.equivalentMatches.length > 0 && (
+            <div className="rounded-xl bg-amber-50 border-2 border-amber-400 p-3.5 space-y-2">
+              <div className="text-xs font-bold text-amber-950">
+                {lang === 'es'
+                  ? '¡EQUIVALENTE YA EN STOCK! (Otra marca/referencia del mismo recambio):'
+                  : lang === 'ca'
+                    ? 'EQUIVALENT JA EN ESTOC! (Una altra marca/referència del mateix recanvi):'
+                    : 'EQUIVALENT ALREADY IN STOCK! (Another brand/reference for the same part):'}
+              </div>
+              {result.equivalentMatches.map((eq) => (
+                <div
+                  key={eq.id}
+                  className="bg-white border border-amber-200 rounded-lg px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="font-bold text-slate-900">{eq.name}</div>
+                    <div className="text-slate-600 mt-0.5">
+                      Ref: <span className="mono font-semibold">{eq.sku}</span> ·{' '}
+                      <strong>
+                        {eq.quantity} {eq.unit}
+                      </strong>{' '}
+                      · {t.colShelf} <span className="mono font-bold">{eq.shelf || '-'}</span> (
+                      {eq.supplier || '-'})
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMatchedItem(eq);
+                      setProductName(eq.name);
+                      setRefCode(eq.sku);
+                      const mergedRefs = [
+                        ...(eq.aliases ? eq.aliases.split(',').map((s) => s.trim()) : []),
+                        result.reference,
+                        ...(result.cross_refs || []),
+                      ]
+                        .filter((v, idx, arr) => v && arr.indexOf(v) === idx)
+                        .join(', ');
+                      setCrossRefsText(mergedRefs);
+                      setSupplier(eq.supplier || supplier);
+                      setShelf(eq.shelf || shelf);
+                      setQtyMode('add');
+                      setQtyInput('1');
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold shrink-0 cursor-pointer"
+                  >
+                    {lang === 'es'
+                      ? 'Sumar a este stock'
+                      : lang === 'ca'
+                        ? 'Sumar a aquest estoc'
+                        : 'Update this stock'}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
           {/* Step 2: Editable Form for Both Existing & New Parts */}
           {result && (
             <form
@@ -622,6 +685,23 @@ export function ScanModal({
                     className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm mono uppercase focus:outline-none focus:border-blue-600"
                   />
                 </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  {lang === 'es'
+                    ? 'Referencias Equivalentes (Mercedes OEM / Bosch / Mann / Brembo...)'
+                    : lang === 'ca'
+                      ? 'Referències Equivalents (Mercedes OEM / Bosch / Mann / Brembo...)'
+                      : 'Equivalent / Cross-References (Mercedes OEM / Bosch / Mann / Brembo...)'}
+                </label>
+                <input
+                  type="text"
+                  value={crossRefsText}
+                  onChange={(e) => setCrossRefsText(e.target.value)}
+                  placeholder="e.g. A 654 180 11 00, F 026 407 268, HU 6020 z"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs mono focus:outline-none focus:border-blue-600"
+                />
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

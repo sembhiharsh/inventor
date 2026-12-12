@@ -187,11 +187,13 @@ export default function App() {
       if (q) {
         if (
           qCompact.length >= 4 &&
-          (cleanCode(item.sku).includes(qCompact) || cleanCode(item.barcode).includes(qCompact))
+          (cleanCode(item.sku).includes(qCompact) ||
+            cleanCode(item.barcode).includes(qCompact) ||
+            cleanCode(item.aliases || '').includes(qCompact))
         ) {
           return true;
         }
-        const hay = `${item.name} ${item.sku} ${item.barcode} ${item.category} ${item.supplier} ${item.shelf} ${item.notes}`.toLowerCase();
+        const hay = `${item.name} ${item.sku} ${item.barcode} ${item.aliases || ''} ${item.category} ${item.supplier} ${item.shelf} ${item.notes}`.toLowerCase();
         return q
           .split(/\s+/)
           .filter(Boolean)
@@ -714,13 +716,21 @@ export default function App() {
                           key={item.id}
                           className="hover:bg-slate-50/80 transition-colors group"
                         >
-                          <td className="px-4 py-3 whitespace-nowrap">
+                          <td className="px-4 py-3">
                             {item.sku ? (
-                              <span className="mono text-xs font-medium text-slate-700 bg-slate-100 px-2 py-1 rounded">
+                              <span className="mono text-xs font-medium text-slate-700 bg-slate-100 px-2 py-1 rounded whitespace-nowrap inline-block">
                                 {item.sku}
                               </span>
                             ) : (
                               <span className="text-xs text-slate-300">—</span>
+                            )}
+                            {item.aliases && (
+                              <div
+                                className="mono text-[10px] text-slate-400 mt-1 max-w-44 truncate"
+                                title={`Equivalents: ${item.aliases}`}
+                              >
+                                ≈ {item.aliases}
+                              </div>
                             )}
                           </td>
 

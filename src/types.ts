@@ -10,6 +10,7 @@ export interface Supplier {
 export interface Item {
   id: number;
   name: string;
+  aliases?: string;
   sku: string;
   barcode: string;
   category: string;
@@ -42,6 +43,8 @@ export interface ScanResult {
   needsApiKey?: boolean;
   reference: string;
   compactCode: string;
+  brand?: string;
+  cross_refs?: string[];
   isMercedes: boolean;
   product_name: string;
   category?: string;
@@ -49,5 +52,6 @@ export interface ScanResult {
   quantity?: number;
   notes?: string;
   exactMatches: Item[];
+  equivalentMatches?: Item[];
   similarMatches: Item[];
 }

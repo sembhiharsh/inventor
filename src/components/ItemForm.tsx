@@ -63,6 +63,7 @@ export function ItemForm({
 }: ItemFormProps) {
   const t = STRINGS[lang];
   const [sku, setSku] = useState('');
+  const [aliases, setAliases] = useState('');
   const [name, setName] = useState('');
   const [category, setCategory] = useState('Filters');
   const [supplier, setSupplier] = useState('MB Motors S.A');
@@ -83,6 +84,7 @@ export function ItemForm({
     if (!open) return;
     if (item) {
       setSku(item.sku || '');
+      setAliases(item.aliases || '');
       setName(item.name || '');
       setCategory(item.category || 'General');
       setSupplier(item.supplier || '');
@@ -93,6 +95,7 @@ export function ItemForm({
       setNotes(item.notes || '');
     } else {
       setSku('');
+      setAliases('');
       setName(initialName);
       setCategory('Filters');
       setSupplier('MB Motors S.A');
@@ -134,10 +137,14 @@ export function ItemForm({
     try {
       const res = await api.lookupBarcode(sku.trim(), lang);
       if (res.reference) setSku(res.reference);
-      if (res.exactMatches.length > 0 && !item) {
-        setDuplicates(res.exactMatches);
+      if (res.cross_refs && res.cross_refs.length > 0) {
+        setAliases(res.cross_refs.join(', '));
+      }
+      const existingList = [...(res.exactMatches || []), ...(res.equivalentMatches || [])];
+      if (existingList.length > 0 && !item) {
+        setDuplicates(existingList);
         setScanNote(
-          `${t.alreadyInStockScan} ${res.exactMatches[0].name} (${res.exactMatches[0].quantity} ${res.exactMatches[0].unit})`
+          `${t.alreadyInStockScan} ${existingList[0].name} (${existingList[0].sku || '—'} · ${existingList[0].quantity} ${existingList[0].unit})`
         );
       } else {
         if (res.product_name) setName(res.product_name);
@@ -183,16 +190,20 @@ export function ItemForm({
       });
 
       if (res.reference) setSku(res.reference);
+      if (res.cross_refs && res.cross_refs.length > 0) {
+        setAliases(res.cross_refs.join(', '));
+      }
       if (res.product_name) setName(res.product_name);
       if (res.category) setCategory(res.category);
       if (res.supplier) setSupplier(res.supplier);
       if (res.quantity && res.quantity > 0) setQuantity(String(res.quantity));
       if (res.notes && !notes) setNotes(res.notes);
 
-      if (res.exactMatches.length > 0 && !item) {
-        setDuplicates(res.exactMatches);
+      const existingList = [...(res.exactMatches || []), ...(res.equivalentMatches || [])];
+      if (existingList.length > 0 && !item) {
+        setDuplicates(existingList);
         setScanNote(
-          `${t.alreadyInStockScan} ${res.exactMatches[0].name} (${res.exactMatches[0].quantity} ${res.exactMatches[0].unit})`
+          `${t.alreadyInStockScan} ${existingList[0].name} (${existingList[0].sku || '—'} · ${existingList[0].quantity} ${existingList[0].unit})`
         );
       } else if (res.aiUsed) {
         setScanNote(`AI (${res.aiProvider}): ${res.reference || res.product_name}`);
@@ -224,6 +235,7 @@ export function ItemForm({
     try {
       const payload = {
         sku: sku.trim(),
+        aliases: aliases.trim(),
         barcode: sku.trim(),
         name: name.trim(),
         category: category.trim() || 'General',
@@ -449,6 +461,23 @@ export function ItemForm({
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:border-blue-600"
               />
             </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              {lang === 'es'
+                ? 'Referencias Equivalentes (OEM / Bosch / Mann...)'
+                : lang === 'ca'
+                  ? 'Referències Equivalents (OEM / Bosch / Mann...)'
+                  : 'Equivalent / Cross-References (OEM / Bosch / Mann...)'}
+            </label>
+            <input
+              type="text"
+              value={aliases}
+              onChange={(e) => setAliases(e.target.value)}
+              placeholder="e.g. A 654 180 11 00, F 026 407 268, HU 6020 z"
+              className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs mono focus:outline-none focus:border-blue-600"
+            />
           </div>
 
           <div>

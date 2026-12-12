@@ -116,32 +116,65 @@ function getAllItems() {
     .all();
 }
 
-function findMatchingItems(codeOrQuery, excludeId = null) {
+function findMatchingItems(codeOrQuery, excludeId = null, extraCodes = []) {
   const all = getAllItems().filter((i) => (excludeId ? i.id !== excludeId : true));
   const q = String(codeOrQuery || '').trim().toLowerCase();
-  const qCompact = normalizeCode(codeOrQuery);
-  if (!q) return { exactMatches: [], similarMatches: [] };
+  const codesToCheck = [codeOrQuery, ...(Array.isArray(extraCodes) ? extraCodes : [])]
+    .map((c) => normalizeCode(c))
+    .filter((c) => c.length >= 4);
 
+  if (!q && codesToCheck.length === 0) return { exactMatches: [], equivalentMatches: [], similarMatches: [] };
+
+  const primaryCompact = normalizeCode(codeOrQuery);
+
+  // Direct exact match on primary scanned code
   const exactMatches = all.filter((item) => {
     const skuC = normalizeCode(item.sku);
     const barC = normalizeCode(item.barcode);
+    const aliasCodes = String(item.aliases || '')
+      .split(/[,;\n]+/)
+      .map((a) => normalizeCode(a))
+      .filter((a) => a.length >= 4);
+
     return (
-      qCompact.length >= 4 &&
-      ((skuC && (skuC === qCompact || skuC.includes(qCompact) || qCompact.includes(skuC))) ||
-        (barC && (barC === qCompact || barC.includes(qCompact) || qCompact.includes(barC))))
+      primaryCompact.length >= 4 &&
+      ((skuC && (skuC === primaryCompact || skuC.includes(primaryCompact) || primaryCompact.includes(skuC))) ||
+        (barC && (barC === primaryCompact || barC.includes(primaryCompact) || primaryCompact.includes(barC))) ||
+        aliasCodes.some((a) => a === primaryCompact))
     );
   });
 
   const exactIds = new Set(exactMatches.map((i) => i.id));
+
+  // Cross-reference / Equivalent match (e.g., scanned Bosch ref matches Mercedes OEM ref already on shelf!)
+  const extraCompacts = codesToCheck.filter((c) => c !== primaryCompact);
+  const equivalentMatches =
+    extraCompacts.length === 0
+      ? []
+      : all.filter((item) => {
+          if (exactIds.has(item.id)) return false;
+          const skuC = normalizeCode(item.sku);
+          const barC = normalizeCode(item.barcode);
+          const aliasCodes = String(item.aliases || '')
+            .split(/[,;\n]+/)
+            .map((a) => normalizeCode(a))
+            .filter((a) => a.length >= 4);
+          const itemCodes = [skuC, barC, ...aliasCodes].filter((c) => c.length >= 4);
+          return extraCompacts.some((ext) =>
+            itemCodes.some((ic) => ic === ext || ic.includes(ext) || ext.includes(ic))
+          );
+        });
+
+  const matchedIds = new Set([...exactIds, ...equivalentMatches.map((i) => i.id)]);
   const tokens = q.split(/[\s,/\-_]+/).filter((t) => t.length >= 2);
 
   const similarMatches = all
-    .filter((i) => !exactIds.has(i.id))
+    .filter((i) => !matchedIds.has(i.id))
     .map((item) => {
-      const hay = `${item.name} ${item.sku} ${item.barcode} ${item.supplier} ${item.shelf} ${item.notes}`.toLowerCase();
+      const hay = `${item.name} ${item.sku} ${item.barcode} ${item.aliases || ''} ${item.supplier} ${item.shelf} ${item.notes}`.toLowerCase();
       let score = 0;
-      if (item.name.toLowerCase() === q) score += 100;
-      else if (item.name.toLowerCase().includes(q)) score += 60;
+      if (q && item.name.toLowerCase() === q) score += 100;
+      else if (q && item.name.toLowerCase().includes(q)) score += 60;
       for (const tok of tokens) {
         if (hay.includes(tok)) score += 20;
       }
@@ -152,7 +185,7 @@ function findMatchingItems(codeOrQuery, excludeId = null) {
     .slice(0, 5)
     .map((x) => x.item);
 
-  return { exactMatches, similarMatches };
+  return { exactMatches, equivalentMatches, similarMatches };
 }
 
 function getAiKeys() {
@@ -162,12 +195,12 @@ function getAiKeys() {
   return { geminiKey, grokKey, preferred };
 }
 
-// Lightweight free internet lookup (UPCItemDB + DuckDuckGo HTML snippets) for any barcode/OEM ref
+// Multi-brand internet lookup (UPCItemDB + DuckDuckGo Lite web snippets for ANY brand/cross-ref)
 async function searchWebForCode(code, isMercedes) {
   const snippets = [];
   const compact = normalizeCode(code);
 
-  // 1. Try UPCItemDB for retail numeric barcodes
+  // 1. Try UPCItemDB for retail numeric barcodes (EAN-13 / UPC-A)
   if (!isMercedes && /^\d{8,14}$/.test(compact)) {
     try {
       const ctrl = new AbortController();
@@ -181,7 +214,7 @@ async function searchWebForCode(code, isMercedes) {
         const data = await r.json();
         const hit = data?.items?.[0];
         if (hit?.title) {
-          snippets.push(`UPC Database match: ${hit.title}${hit.brand ? ` (Brand: ${hit.brand})` : ''}`);
+          snippets.push(`UPC Database: ${hit.title}${hit.brand ? ` (Brand: ${hit.brand})` : ''}`);
         }
       }
     } catch {
@@ -189,38 +222,44 @@ async function searchWebForCode(code, isMercedes) {
     }
   }
 
-  // 2. Fetch lightweight DuckDuckGo HTML search snippets for the part code
-  try {
-    const query = isMercedes ? `Mercedes ${code} recambio part` : `${code} auto part recambio`;
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 4000);
-    const resp = await fetch(
-      `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`,
-      {
+  // 2. Fetch live web search results (DuckDuckGo Lite) for ANY brand part number & OEM cross-references
+  const queries = isMercedes
+    ? [`"${code}" Mercedes OEM equivalent Bosch Mann`]
+    : [`"${code}" auto part cross reference OEM`, `${code} recambio equivalencia`];
+
+  for (const query of queries) {
+    if (snippets.length >= 6) break;
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 4500);
+      const resp = await fetch('https://lite.duckduckgo.com/lite/', {
+        method: 'POST',
         signal: ctrl.signal,
         headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
           'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
           'Accept-Language': 'es-ES,es;q=0.9,en;q=0.8',
         },
-      }
-    );
-    clearTimeout(timer);
-    if (resp.ok) {
-      const html = await resp.text();
-      const titleMatches = [...html.matchAll(/class="result__a"[^>]*>([\s\S]*?)<\/a>/gi)]
-        .slice(0, 5)
-        .map((m) => m[1].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim());
-      const snippetMatches = [...html.matchAll(/class="result__snippet"[^>]*>([\s\S]*?)<\/a>/gi)]
-        .slice(0, 5)
-        .map((m) => m[1].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim());
+        body: `q=${encodeURIComponent(query)}`,
+      });
+      clearTimeout(timer);
+      if (resp.ok) {
+        const html = await resp.text();
+        const links = [...html.matchAll(/class=['"]result-link['"][^>]*>([\s\S]*?)<\/a>/gi)]
+          .slice(0, 5)
+          .map((m) => m[1].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim());
+        const texts = [...html.matchAll(/class=['"]result-snippet['"][^>]*>([\s\S]*?)<\/td>/gi)]
+          .slice(0, 5)
+          .map((m) => m[1].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim());
 
-      for (let i = 0; i < titleMatches.length; i++) {
-        const line = [titleMatches[i], snippetMatches[i]].filter(Boolean).join(' — ');
-        if (line) snippets.push(line);
+        for (let i = 0; i < links.length; i++) {
+          const line = [links[i], texts[i]].filter(Boolean).join(' — ');
+          if (line && !snippets.includes(line)) snippets.push(line);
+        }
       }
+    } catch {
+      // ignore if offline
     }
-  } catch {
-    // ignore if offline
   }
 
   return snippets;
@@ -357,21 +396,39 @@ async function identifyWithAI({ imageBase64 = '', mimeType = 'image/jpeg', code 
   // Fetch web snippets when we have a code so BOTH Grok and Gemini have live internet data
   const webSnippets = code ? await searchWebForCode(decodedHint?.formattedOem || code, Boolean(decodedHint?.isMercedes)) : [];
 
-  const prompt = `You are an expert automotive & Mercedes-Benz workshop parts identifier.
-${imageBase64 ? 'Look carefully at this photo of a car part box, Mercedes-Benz sticker, barcode, or tire label.' : ''}
-${code ? `The scanned barcode / part reference code is: "${code}" (formatted: "${decodedHint?.formattedOem || code}").` : ''}
-${webSnippets.length > 0 ? `Live web search results for this code:\n${webSnippets.map((s, i) => `${i + 1}. ${s}`).join('\n')}` : ''}
+  const prompt = `You are an expert multi-brand automotive workshop parts & cross-reference specialist (Mercedes-Benz, Bosch, Mann-Filter, Mahle, Brembo, TRW, Valeo, Febi, SKF, VW/Audi, BMW, Michelin, Pirelli, Continental, etc.).
+${imageBase64 ? 'Look carefully at this photo of a car part box, aftermarket sticker, Mercedes-Benz label, barcode, or tire sidewall.' : ''}
+${code ? `The scanned barcode / part reference code is: "${code}"${decodedHint?.isMercedes ? ` (Mercedes OEM format: "${decodedHint.formattedOem}")` : ''}.` : ''}
+${webSnippets.length > 0 ? `Live internet search results for this code:\n${webSnippets.map((s, i) => `${i + 1}. ${s}`).join('\n')}` : ''}
 
-Use Google Search / web knowledge if needed to look up the EXACT real automotive product for this reference or barcode.
-Write the "product_name" clearly in ${langName} (keep standard specs like 5W-30, 225/45 R18, OM654, W205).
+IMPORTANT RULES:
+1. NOT every part uses Mercedes OEM numbers — only genuine Mercedes-Benz parts (bought from MB Motors S.A or STERN MOTOR) use A.../N.../B... references. Bosch, Mann, Mahle, Brembo, Valeo, Febi, VW, BMW, Michelin, etc. all have THEIR OWN reference numbers!
+2. Identify the exact brand & real product for this code (using the web results above and your parts catalog knowledge).
+3. Find the EQUIVALENT / CROSS-REFERENCE numbers across brands!
+   - If the scanned code is aftermarket (e.g. Bosch F 026 407 268 or Mann HU 6020 z or Bosch 0 986 494 661), include its equivalent OEM reference(s) (especially Mercedes OEM A... if it fits Mercedes, or VW/BMW OEM) and major aftermarket equivalents in "cross_refs".
+   - If the scanned code is Mercedes OEM (e.g. A 654 180 11 00), include its common Bosch / Mann / Mahle / Brembo equivalent numbers in "cross_refs".
+4. Pick the right supplier from our workshop supplier list ONLY when it truly matches the brand:
+   - Genuine Mercedes-Benz OEM parts -> "MB Motors S.A"
+   - Bosch aftermarket parts -> "AD BOSCH RECANVIS, S.L."
+   - Tires (Michelin, Pirelli, Continental, Bridgestone, Hankook, etc.) -> "Nex Tyres S.L"
+   - Paint / body refinish -> "Suministros Del Color Refinish S.L"
+   - General aftermarket (Mann, Mahle, Brembo, TRW, Febi, Valeo, Castrol) -> "AICRAG" or "AD BOSCH RECANVIS, S.L."
+   - VW / Audi / Seat / Skoda OEM -> "Volkswagen Group España Distribucion S.A."
+   - BMW / MINI OEM -> "QUADIS MUNICH"
+   - Oils / AdBlue / general consumables -> "Euma Pro 2020 S.L.U"
+   Available suppliers: ${supplierNames.join(', ')}
+
+Write "product_name" clearly in ${langName} (include the brand and key specs like 5W-30, 225/45 R18, OM654, W205).
 Respond with ONLY a raw JSON object (no markdown, no explanation) with these exact keys:
 {
-  "reference": "exact OEM part number, tire size, or barcode (e.g. A 205 885 01 23)",
-  "product_name": "exact clear product name in ${langName} (e.g. Filtro de aire motor Mercedes W205 / OM654)",
+  "reference": "exact primary reference code of this scanned brand (e.g. 0 986 494 661 or HU 6020 z or A 205 885 01 23)",
+  "brand": "manufacturer name (e.g. Bosch, Mann-Filter, Mercedes-Benz, Brembo, Michelin)",
+  "product_name": "exact clear product name in ${langName}",
+  "cross_refs": ["list of 1 to 6 real equivalent OEM / aftermarket reference codes for the exact same part, e.g. A 000 420 67 00, P 50 120 — empty array if unsure"],
   "category": "pick the single best matching family from this exact list: ${DEFAULT_FAMILIES.join(', ')}",
-  "supplier": "pick best supplier from this list if obvious (MB Motors S.A for Mercedes genuine parts, Nex Tyres S.L for tires, AD BOSCH RECANVIS, S.L. for Bosch), else empty string. List: ${supplierNames.join(', ')}",
+  "supplier": "best matching supplier from the list above, or empty string",
   "quantity": 1,
-  "notes": "short helpful note (compatible models, viscosity, dimensions, or brand)"
+  "notes": "short helpful note (compatible cars/engines, dimensions, or specs)"
 }`;
 
   const useGrokFirst = preferred === 'grok' || (!geminiKey && Boolean(grokKey));
@@ -485,20 +542,20 @@ app.delete('/api/suppliers/:id', (req, res) => {
   res.json({ ok: true });
 });
 
-// --- Barcode / Code Lookup (Checks Local Stock FIRST, then Internet + Gemini/Grok AI!) ---
+// --- Barcode / Code Lookup (Checks Local Stock + Cross-Refs via Internet & Gemini/Grok AI!) ---
 app.get('/api/barcode/lookup', async (req, res) => {
   const code = String(req.query.code || '').trim();
   const lang = String(req.query.lang || 'es').trim();
   if (!code) return res.status(400).json({ error: 'Code is required.' });
 
   const decoded = parseMercedesCode(code);
-  const { exactMatches, similarMatches } = findMatchingItems(decoded.cleanedCode);
+  let { exactMatches, equivalentMatches, similarMatches } = findMatchingItems(decoded.cleanedCode);
 
   let aiResult = null;
   let aiError = '';
   let webFallbackName = '';
+  let crossRefs = [];
 
-  // Only call internet + AI when not already matched in local stock (saves speed & quota!)
   if (exactMatches.length === 0) {
     try {
       aiResult = await identifyWithAI({ code: decoded.formattedOem || code, lang });
@@ -506,10 +563,28 @@ app.get('/api/barcode/lookup', async (req, res) => {
       aiError = err instanceof Error ? err.message : 'AI lookup error';
     }
 
+    if (Array.isArray(aiResult?.parsed?.cross_refs)) {
+      crossRefs = aiResult.parsed.cross_refs
+        .map((c) => String(c || '').trim())
+        .filter((c) => c.length >= 3);
+    }
+
+    // Re-check local workshop stock using ALL discovered cross-reference numbers!
+    if (crossRefs.length > 0 || aiResult?.parsed?.reference) {
+      const recheck = findMatchingItems(
+        aiResult?.parsed?.reference || decoded.cleanedCode,
+        null,
+        crossRefs
+      );
+      exactMatches = recheck.exactMatches;
+      equivalentMatches = recheck.equivalentMatches;
+      similarMatches = recheck.similarMatches;
+    }
+
     if (!aiResult) {
       const snippets = await searchWebForCode(decoded.formattedOem || code, decoded.isMercedes);
       if (snippets.length > 0) {
-        webFallbackName = snippets[0].split(' — ')[0].replace(/^UPC Database match:\s*/i, '').slice(0, 90);
+        webFallbackName = snippets[0].split(' — ')[0].replace(/^UPC Database:\s*/i, '').slice(0, 90);
       }
     }
   }
@@ -523,6 +598,8 @@ app.get('/api/barcode/lookup', async (req, res) => {
   res.json({
     ...decoded,
     reference: aiResult?.parsed?.reference || decoded.formattedOem || code,
+    brand: aiResult?.parsed?.brand || (decoded.isMercedes ? 'Mercedes-Benz' : ''),
+    cross_refs: crossRefs,
     aiUsed: Boolean(aiResult),
     aiProvider: aiResult?.provider || null,
     aiError,
@@ -536,11 +613,12 @@ app.get('/api/barcode/lookup', async (req, res) => {
     quantity: Math.max(1, Number(aiResult?.parsed?.quantity) || 1),
     notes: aiResult?.parsed?.notes || '',
     exactMatches,
+    equivalentMatches,
     similarMatches,
   });
 });
 
-// --- AI Photo / Label Scanner (Reads Box/Label Photo + Searches Internet via Gemini or Grok!) ---
+// --- AI Photo / Label Scanner (Reads Box/Label Photo + Cross-Ref Internet Lookup!) ---
 app.post('/api/ai/scan-label', async (req, res) => {
   const {
     imageBase64 = '',
@@ -569,15 +647,22 @@ app.post('/api/ai/scan-label', async (req, res) => {
 
   const rawRef = aiResult?.parsed?.reference || detectedBarcode || '';
   const decoded = parseMercedesCode(rawRef);
-  const searchKey = decoded.cleanedCode || aiResult?.parsed?.product_name || '';
-  const { exactMatches, similarMatches } = findMatchingItems(searchKey);
+  const crossRefs = Array.isArray(aiResult?.parsed?.cross_refs)
+    ? aiResult.parsed.cross_refs.map((c) => String(c || '').trim()).filter((c) => c.length >= 3)
+    : [];
 
-  // If AI wasn't configured yet, still try lightweight web lookup on the decoded barcode
+  const searchKey = decoded.cleanedCode || aiResult?.parsed?.product_name || '';
+  const { exactMatches, equivalentMatches, similarMatches } = findMatchingItems(
+    searchKey,
+    null,
+    crossRefs
+  );
+
   let webFallbackName = '';
   if (!aiResult && detectedBarcode && exactMatches.length === 0) {
     const snippets = await searchWebForCode(decoded.formattedOem || detectedBarcode, decoded.isMercedes);
     if (snippets.length > 0) {
-      webFallbackName = snippets[0].split(' — ')[0].replace(/^UPC Database match:\s*/i, '').slice(0, 90);
+      webFallbackName = snippets[0].split(' — ')[0].replace(/^UPC Database:\s*/i, '').slice(0, 90);
     }
   }
 
@@ -588,6 +673,8 @@ app.post('/api/ai/scan-label', async (req, res) => {
     needsApiKey: Boolean(!aiResult && !aiError),
     reference: decoded.formattedOem || rawRef,
     compactCode: decoded.compactCode,
+    brand: aiResult?.parsed?.brand || (decoded.isMercedes ? 'Mercedes-Benz' : ''),
+    cross_refs: crossRefs,
     isMercedes: decoded.isMercedes,
     product_name:
       aiResult?.parsed?.product_name ||
@@ -604,6 +691,7 @@ app.post('/api/ai/scan-label', async (req, res) => {
     quantity: Math.max(1, Number(aiResult?.parsed?.quantity) || 1),
     notes: aiResult?.parsed?.notes || '',
     exactMatches,
+    equivalentMatches,
     similarMatches,
   });
 });
@@ -636,11 +724,12 @@ app.post('/api/items', (req, res) => {
   const info = db
     .prepare(`
       INSERT INTO items (
-        name, sku, barcode, category, shelf, supplier, quantity, min_quantity, unit, unit_cost, notes, is_sample, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+        name, aliases, sku, barcode, category, shelf, supplier, quantity, min_quantity, unit, unit_cost, notes, is_sample, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
     `)
     .run(
       String(b.name).trim(),
+      String(b.aliases || '').trim(),
       String(b.sku || '').trim(),
       String(b.barcode || b.sku || '').trim(),
       String(b.category || 'General').trim() || 'General',
@@ -677,6 +766,7 @@ app.put('/api/items/:id', (req, res) => {
   db.prepare(`
     UPDATE items SET
       name = ?,
+      aliases = ?,
       sku = ?,
       barcode = ?,
       category = ?,
@@ -692,6 +782,7 @@ app.put('/api/items/:id', (req, res) => {
     WHERE id = ?
   `).run(
     name,
+    b.aliases !== undefined ? String(b.aliases).trim() : existing.aliases || '',
     b.sku !== undefined ? String(b.sku).trim() : existing.sku,
     b.barcode !== undefined ? String(b.barcode).trim() : existing.barcode,
     b.category !== undefined ? String(b.category).trim() || 'General' : existing.category || 'General',
